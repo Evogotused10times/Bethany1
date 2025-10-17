@@ -1,0 +1,219 @@
+<?php
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+use App\Models\Plot;
+use App\Models\Section;
+
+/**
+ * Return plots as a GeoJSON FeatureCollection for the map
+ */
+Route::get('/plots', function () {
+    try {
+        $plots = Plot::query()->get(); // no with('section') for now
+
+        $features = $plots->map(function ($plot) {
+            // Accept either geojson (TEXT/JSON) or geometry (JSON)
+            $raw = $plot->geojson ?? $plot->geometry ?? null;
+
+            // Normalize to array safely
+            $geom = null;
+            if (is_string($raw)) {
+                $raw = trim($raw);
+                if ($raw !== '') {
+                    $tmp = json_decode($raw, true);
+                    if (json_last_error() === JSON_ERROR_NONE) $geom = $tmp;
+                }
+            } elseif (is_array($raw)) {
+                $geom = $raw;
+            }
+
+            // Skip invalid shapes
+            if (!is_array($geom) || !isset($geom['type'])) return null;
+
+            return [
+                'type' => 'Feature',
+                'geometry' => $geom,
+                'properties' => [
+                    'id'            => $plot->id,
+                    'lot_number'    => $plot->lot_number,
+                    'status'        => $plot->status,
+                    // Use section_code only; no relation use here
+                    'section'       => $plot->section_code ?? null,
+                    'occupant_name' => $plot->occupant_name,
+                    'price'         => $plot->price,
+                ],
+            ];
+        })->filter()->values();
+
+        return response()->json([
+            'type'     => 'FeatureCollection',
+            'features' => $features,
+        ]);
+    } catch (\Throwable $e) {
+        \Log::error('GET /api/plots failed: '.$e->getMessage(), ['trace' => $e->getTraceAsString()]);
+        return response()->json(['message' => 'Server error'], 500);
+    }
+});
+
+
+/**
+ * Create a single plot (from AddPlot form)
+ * Accepts either:
+ *  - geometry: { type, coordinates }
+ *  - OR coordinates: [[[lng,lat],...]] with optional type (defaults to "Polygon")
+ */
+Route::post('/plots', function (Request $request) {
+    $data = $request->validate([
+        'section_id'       => 'nullable|exists:sections,id',
+        'section_code'     => 'nullable|string|exists:sections,code',
+        'lot_number'       => 'required|string|max:50',
+        'status'           => 'required|in:vacant,reserved,occupied',
+        'block_level'      => 'nullable|string|max:50',
+        'description'      => 'nullable|string',
+        'price'            => 'nullable|numeric',
+        'occupant_name'    => 'nullable|string|max:255',
+        'occupant_contact' => 'nullable|string|max:255',
+
+        // geometry can be a PHP array OR a JSON string
+        'geometry'         => 'nullable',
+        // Optional alternative payload:
+        'coordinates'      => 'nullable|array',
+        'type'             => 'nullable|string|in:Polygon,MultiPolygon,Point,LineString,MultiLineString,MultiPoint',
+    ]);
+
+    // Resolve section id (allow id or code)
+    $sectionId = $data['section_id']
+        ?? Section::where('code', $data['section_code'] ?? null)->value('id');
+
+    if (!$sectionId) {
+        return response()->json(['errors' => ['section_code' => ['Section code not found.']]], 422);
+    }
+
+    // Normalize geometry to array (or null)
+    $geometry = $data['geometry'] ?? null;
+
+    // geometry might be string JSON
+    if (is_string($geometry) && $geometry !== '') {
+        $decoded = json_decode($geometry, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            return response()->json(['errors' => ['geometry' => ['Invalid JSON.']]], 422);
+        }
+        $geometry = $decoded;
+    }
+
+    // Or caller supplied coordinates + type
+    if (!$geometry && !empty($data['coordinates'])) {
+        $geometry = [
+            'type'        => $data['type'] ?? 'Polygon',
+            'coordinates' => $data['coordinates'],
+        ];
+    }
+
+    if ($geometry !== null && (!is_array($geometry) || !isset($geometry['type'], $geometry['coordinates']))) {
+        return response()->json(['errors' => ['geometry' => ['GeoJSON must contain "type" and "coordinates".']]], 422);
+    }
+
+    $plot = new Plot([
+        'section_id'       => $sectionId,
+        'lot_number'       => $data['lot_number'],
+        'status'           => $data['status'],
+        'block_level'      => $data['block_level'] ?? null,
+        'description'      => $data['description'] ?? null,
+        'price'            => $data['price'] ?? null,
+        'occupant_name'    => $data['occupant_name'] ?? null,
+        'occupant_contact' => $data['occupant_contact'] ?? null,
+    ]);
+
+    // Persist geometry according to Model casts (array for JSON column, string for TEXT)
+    $casts = method_exists($plot, 'getCasts') ? $plot->getCasts() : [];
+    if (($casts['geojson'] ?? null) === 'array') {
+        $plot->geojson = $geometry;                      // JSON column (array)
+    } else {
+        $plot->geojson = $geometry ? json_encode($geometry) : null; // TEXT column
+    }
+
+    $plot->save();
+
+    return response()->json(['ok' => true, 'plot' => $plot], 201);
+});
+
+/**
+ * Update only the geometry of a plot
+ * Accepts "geometry" (string or array) OR "coordinates"+"type" (type defaults to Polygon)
+ */
+Route::post('/plots/{plot}/assign-coordinates', function (Request $request, Plot $plot) {
+    $payload = $request->validate([
+        // Accept string or array to be flexible with callers
+        'geometry'    => 'nullable',
+        'coordinates' => 'nullable|array',
+        'type'        => 'nullable|string|in:Polygon,MultiPolygon,Point,LineString,MultiLineString,MultiPoint',
+    ]);
+
+    $geometry = $payload['geometry'] ?? null;
+
+    // If geometry is a JSON string, decode it
+    if (is_string($geometry) && $geometry !== '') {
+        $decoded = json_decode($geometry, true);
+        if (json_last_error() === JSON_ERROR_NONE) {
+            $geometry = $decoded;
+        }
+    }
+
+    // Or build from coordinates + type
+    if (!$geometry && !empty($payload['coordinates'])) {
+        $geometry = [
+            'type'        => $payload['type'] ?? 'Polygon',
+            'coordinates' => $payload['coordinates'],
+        ];
+    }
+
+    if (!$geometry || !is_array($geometry) || !isset($geometry['type'], $geometry['coordinates'])) {
+        return response()->json(['message' => 'Invalid geometry payload'], 422);
+    }
+
+    // Persist according to casts
+    $casts = method_exists($plot, 'getCasts') ? $plot->getCasts() : [];
+    if (($casts['geojson'] ?? null) === 'array') {
+        $plot->geojson = $geometry;               // JSON column (array)
+    } else {
+        $plot->geojson = json_encode($geometry);  // TEXT column
+    }
+
+    $plot->save();
+
+    return response()->json(['ok' => true]);
+});
+
+/**
+ * Quick search for admin sidebar/autocomplete
+ */
+Route::get('/plots/search', function (Request $request) {
+    $q = trim((string) $request->query('q', ''));
+    $query = Plot::query();
+
+    if ($q !== '') {
+        $query->where(function ($w) use ($q) {
+            $w->where('lot_number', 'like', "%{$q}%")
+              ->orWhere('occupant_name', 'like', "%{$q}%")
+              ->orWhere('section_id', 'like', "%{$q}%");
+        });
+    }
+
+    return $query->orderBy('section_id')
+        ->orderBy('lot_number')
+        ->limit(50)
+        ->get(['id','section_id','lot_number','status','occupant_name']);
+});
+
+/**
+ * Delete a plot
+ */
+Route::delete('/plots/{plot}', function (Plot $plot) {
+    // Optional: protect against deleting OCCUPIED plots
+    // if ($plot->status === 'occupied') {
+    //     return response()->json(['ok'=>false,'message'=>'Cannot delete occupied plot.'], 422);
+    // }
+    $plot->delete();
+    return response()->json(['ok' => true]);
+});
