@@ -2,8 +2,14 @@
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Log;
 use App\Models\Plot;
 use App\Models\Section;
+use App\Http\Controllers\PublicStatsController;
+
+
+Route::get('/public/stats', [PublicStatsController::class, 'index']); // no auth
+
 
 /**
  * Return plots as a GeoJSON FeatureCollection for the map

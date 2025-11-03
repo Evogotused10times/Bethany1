@@ -33,6 +33,8 @@ Route::get('/careers', fn () => Inertia::render('Public/Careers'));
 | Public
 |--------------------------------------------------------------------------
 */
+Route::get('/', [\App\Http\Controllers\PublicController::class, 'Landing'])->name('landing');
+
 Route::get('/announcements', [\App\Http\Controllers\AnnouncementController::class, 'index'])
     ->name('announcements.index');
 Route::get('/announcements/{announcement:slug?}', [\App\Http\Controllers\AnnouncementController::class, 'show'])
@@ -42,11 +44,14 @@ Route::get('/', [PublicController::class, 'Landing'])->name('landing');
 
 // Public Apply — keep your original capitalized paths...
 Route::get('/Public/Apply',  [PublicApplyController::class, 'create'])->name('apply.create');
-Route::post('/Public/Apply', [PublicApplyController::class, 'store'])->name('apply.store');
+Route::post('/Public/Apply', [PublicApplyController::class, 'store'])
+    ->name('apply.store')
+    ->middleware('throttle:60,1');  // limit to 60 requests per minute
 
 // ...and add lowercase aliases so route('apply.*') works everywhere
 Route::get('/apply',  [PublicApplyController::class, 'create']);
-Route::post('/apply', [PublicApplyController::class, 'store']);
+Route::post('/apply', [PublicApplyController::class, 'store'])
+    ->middleware('throttle:60,1');  // limit to 60 requests per minute
 
 /*
 |--------------------------------------------------------------------------
@@ -119,6 +124,16 @@ Route::prefix('admin')->as('admin.')->middleware(['auth','verified','admin'])->g
     Route::patch('/interments/{interment}/status',        [IntermentAdminController::class, 'updateStatus'])->name('interments.status');
     Route::post ('/interments/{interment}/status',        [IntermentAdminController::class, 'updateStatus']); // method-spoof fallback
     Route::delete('/interments/{interment}',              [IntermentAdminController::class, 'destroy'])->name('interments.destroy');
+
+    Route::get('/applications/{application}/inspect', [\App\Http\Controllers\Admin\ApplicationAdminController::class, 'inspect'])
+        ->name('applications.inspect');
+    // Route::get('/applications', [ApplicationController::class, 'index'])->name('applications.index');
+    // Route::get('/applications/{id}', [ApplicationController::class, 'show'])->name('applications.show');
+
+    // // optional action endpoints if you wire them:
+    // Route::post('/applications/{id}/approve', [ApplicationController::class, 'approve'])->name('applications.approve');
+    // Route::post('/applications/{id}/deny',    [ApplicationController::class, 'deny'])->name('applications.deny');
+    // Route::delete('/applications/{id}',       [ApplicationController::class, 'destroy'])->name('applications.destroy');
 });
 
 Route::get('/brochure', fn () => Inertia::render('Brochure', [

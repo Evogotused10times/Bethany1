@@ -11,7 +11,7 @@ const emailErr = computed(() => !!form.errors.email)
 const passErr  = computed(() => !!form.errors.password)
 
 // Point this to your icon-only logo (SVG or PNG)
-const LOGO_URL = '/images/Bethany Logo.png'
+const LOGO_URL = '/images/Bethany.png'
 </script>
 
 <template>

@@ -45,34 +45,60 @@ class AnnouncementController extends Controller
     }
 
     public function store(Request $request)
-    {
-        $data = $request->validate([
-            'title'        => 'required|string|max:255',
-            'body'         => 'required|string',
-            'category'     => 'nullable|in:news,event,notice',
-            'pinned'       => 'nullable|boolean',
-            'publish_now'  => 'nullable|boolean',
-        ]);
+{
+    $data = $request->validate([
+        'title'        => 'required|string|max:255',
+        'body'         => 'required|string',
+        'category'     => 'nullable|in:news,event,notice',
+        'pinned'       => 'nullable|boolean',
+        'publish_now'  => 'nullable|boolean',
+    ]);
 
-        $a = Announcement::create([
-            'title'        => $data['title'],
-            'body'         => $data['body'],
-            'category'     => strtolower($data['category'] ?? 'news'),
-            'pinned'       => (bool) ($data['pinned'] ?? false),
-            'is_published' => (bool) ($data['publish_now'] ?? false),
-            'published_at' => !empty($data['publish_now']) ? now() : null,
-            'slug'         => Str::slug($data['title']) ?: null,
-            'user_id'      => optional($request->user())->id,
-        ]);
-
-        return back()->with('success', 'Announcement created.');
+    // Unique slug (even across soft-deleted)
+    $base = Str::slug($data['title']);
+    $slug = $base ?: null;
+    if ($slug) {
+        $i = 2;
+        while (Announcement::withTrashed()->where('slug', $slug)->exists()) {
+            $slug = $base.'-'.$i++;
+        }
     }
+
+    $publish = !empty($data['publish_now']);
+
+    Announcement::create([
+        'title'        => $data['title'],
+        'body'         => $data['body'],
+        'category'     => strtolower($data['category'] ?? 'news'),
+        'pinned'       => (bool) ($data['pinned'] ?? false),
+        'is_published' => $publish,
+        'published_at' => $publish ? now() : null,
+        'slug'         => $slug,
+        'user_id'      => optional($request->user())->id,
+    ]);
+
+    return back()->with('success', $publish ? 'Announcement published.' : 'Announcement saved as draft.');
+}
+
+public function togglePublish(Announcement $announcement)
+{
+    $isNow = !$announcement->is_published;
+
+    $announcement->update([
+        'is_published' => $isNow,
+        'published_at' => $isNow
+            ? ($announcement->published_at ?? now())   // set now if first time
+            : null,                                     // clear on unpublish
+    ]);
+
+    return back()->with('success', $isNow ? 'Published.' : 'Unpublished.');
+}
 
     public function update(Request $request, Announcement $announcement)
     {
         $data = $request->validate([
             'title'    => 'required|string|max:255',
-            'body'     => 'required|string',
+            'body'     => 'nullable|string',
             'category' => 'nullable|in:news,event,notice',
             'pinned'   => 'nullable|boolean',
         ]);
@@ -87,16 +113,16 @@ class AnnouncementController extends Controller
         return back()->with('success','Announcement updated.');
     }
 
-    public function togglePublish(Announcement $announcement)
-    {
-        $isNow = !$announcement->is_published;
-        $announcement->update([
-            'is_published' => $isNow,
-            'published_at' => $isNow ? ($announcement->published_at ?? now()) : null,
-        ]);
+    // public function togglePublish(Announcement $announcement)
+    // {
+    //     $isNow = !$announcement->is_published;
+    //     $announcement->update([
+    //         'is_published' => $isNow,
+    //         'published_at' => $isNow ? ($announcement->published_at ?? now()) : null,
+    //     ]);
 
-        return back()->with('success', $isNow ? 'Published.' : 'Unpublished.');
-    }
+    //     return back()->with('success', $isNow ? 'Published.' : 'Unpublished.');
+    // }
 
     public function togglePin(Announcement $announcement)
     {

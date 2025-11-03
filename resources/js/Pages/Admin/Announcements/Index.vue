@@ -75,23 +75,33 @@ function destroyItem(id) {
           <p class="text-sm text-slate-600">Create, publish, pin, and edit public announcements.</p>
         </div>
 
-        <div class="flex items-center gap-2">
-          <div class="relative">
-            <input
-              v-model="q" @keyup.enter="doSearch"
-              type="search" placeholder="Search…"
-              class="w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-600"
-            />
-          </div>
-          <button @click="doSearch"
-                  class="px-3 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:brightness-110">
-            Search
-          </button>
-          <button @click="showNew = true"
-                  class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:brightness-110">
-            + New
-          </button>
-        </div>
+       <div class="flex items-center gap-2">
+  <!-- Back to Dashboard -->
+  <button
+    @click="router.visit(route('admin.dashboard'))"
+    class="px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50"
+    title="Back to Admin Dashboard"
+  >
+    ← Dashboard
+  </button>
+
+  <div class="relative">
+    <input
+      v-model="q" @keyup.enter="doSearch"
+      type="search" placeholder="Search…"
+      class="w-64 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-600"
+    />
+  </div>
+  <button @click="doSearch"
+          class="px-3 py-2 rounded-lg bg-violet-600 text-white text-sm font-semibold hover:brightness-110">
+    Search
+  </button>
+  <button @click="showNew = true"
+          class="px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:brightness-110">
+    + New
+  </button>
+</div>
+
       </div>
     </header>
 

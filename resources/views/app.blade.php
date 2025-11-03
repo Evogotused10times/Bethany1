@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
-        <link rel="icon" type="image/png" href="/images/Bethany Logo.png" sizes="32x32">
-        <link rel="apple-touch-icon" href="/images/Bethany Logo.png">
-        <meta property="og:image" content="/images/Bethany Logo.png">
-        <meta name="twitter:image" content="/images/Bethany Logo.png">
+        <link rel="icon" type="image/png" href="/images/Bethany.png" sizes="32x32">
+        <link rel="apple-touch-icon" href="/images/Bethany.png">
+        <meta property="og:image" content="/images/Bethany.png">
+        <meta name="twitter:image" content="/images/Bethany.png">
 
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">

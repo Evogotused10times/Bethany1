@@ -36,4 +36,12 @@ class Announcement extends Model
     }
 
     public function user(){ return $this->belongsTo(User::class); }
+
+    public function scopePublished(Builder $q): Builder
+{
+    return $q->where(function ($w) {
+        $w->where('is_published', true)
+          ->orWhereNotNull('published_at');
+    });
+}
 }

@@ -2,17 +2,39 @@
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { Link, router } from '@inertiajs/vue3'
 import Swal from 'sweetalert2'
+import ApplicationViewModal from '@/Components/Admin/ApplicationViewModal.vue'
 
+/* -------- Modal state -------- */
+const viewing = ref({ open:false, application:null, endpoints:null })
+
+/** Open floating viewer (fetches JSON from inspect route) */
+async function viewApplication(id) {
+  try {
+    const res = await fetch(route('admin.applications.inspect', id), {
+      headers: { 'X-Requested-With':'XMLHttpRequest' }
+    })
+    if (!res.ok) throw new Error('Failed to load application')
+    const data = await res.json()
+    viewing.value = { open:true, application:data.application, endpoints:data.endpoints }
+  } catch (e) {
+    console.error(e)
+    Swal.fire('Error', e.message || 'Failed to load application.', 'error')
+  }
+}
+function closeViewer() { viewing.value.open = false }
+
+/* -------- Props -------- */
 const props = defineProps({
   applications: { type: Object, required: true },
   availablePlots: { type: Array, default: () => [] }
 })
 
+/* -------- Local state / filters -------- */
 const q = ref('')
 const statusFilter = ref('')
 const busyId = ref(null)
 
-/* -------------------- Burger dropdown -------------------- */
+/* -------- Burger dropdown -------- */
 const showNav = ref(false)
 const navRef = ref(null)
 function toggleNav() { showNav.value = !showNav.value }
@@ -24,7 +46,7 @@ function onDocClick(e) {
 onMounted(() => document.addEventListener('click', onDocClick))
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
-/* -------------------- Data / filters -------------------- */
+/* -------- Data / filters -------- */
 const rows = computed(() => props.applications?.data ?? [])
 const filtered = computed(() => {
   const query = q.value.trim().toLowerCase()
@@ -42,25 +64,22 @@ const counts = computed(() => {
   return c
 })
 
-/* -------------------- Nav helpers -------------------- */
+/* -------- Nav helpers -------- */
 function go(href) { closeNav(); router.visit(href) }
 function refresh() { closeNav(); router.reload({ only: ['applications', 'availablePlots'] }) }
 function logout() { closeNav(); router.post('/logout', {}, { onSuccess: () => router.visit('/') }) }
-function goMap() { router.visit(route('admin.map')) }
-function viewApplication(app) { if (app?.id) router.visit(route('admin.applications.show', app.id)) }
-
-function goDashboard() { go(route('admin.dashboard')) }
+function goDashboard()    { go(route('admin.dashboard')) }
 function goApplications() { go(route('admin.applications.index')) }
 function goReservations() { go(route('admin.reservations.index')) }
-function goInterments() { go(route('admin.interments.index')) }
-function goPlots() { go(route('admin.plots.index')) }
-function goAddPlot() { go(route('admin.plots.create')) }
-function goMapGL() { go(route('admin.map.gl')) }
+function goInterments()   { go(route('admin.interments.index')) }
+function goPlots()        { go(route('admin.plots.index')) }
+function goAddPlot()      { go(route('admin.plots.create')) }
+function goMapGL()        { go(route('admin.map.gl')) }
 
-/* -------------------- Lock logic -------------------- */
+/* -------- Lock logic -------- */
 function isLocked(app) { return app?.status !== 'pending' }
 
-/* -------------------- Reservation helper fields (per row) -------------------- */
+/* -------- Reservation helper fields (per row) -------- */
 function initReservationFields(app) {
   if (app._inited) return
   app.makeReservation = false
@@ -153,7 +172,7 @@ function deleteApplication(id, app) {
   })
 }
 
-/* -------------------- CSV export -------------------- */
+/* -------- CSV export -------- */
 function exportCsv() {
   closeNav()
   const cols = ['ID','Applicant','Email','Phone','Deceased','Service Type','Status','Assigned Plot','Created At']
@@ -184,7 +203,7 @@ function exportCsv() {
         <p class="text-sm text-gray-600">Review submissions, approve with plot assignment, or deny with notes.</p>
       </div>
 
-      <!-- One clean burger, everything inside -->
+      <!-- Burger -->
       <div class="relative" ref="navRef">
         <button
           type="button"
@@ -212,7 +231,6 @@ function exportCsv() {
             <button class="menu-item" @click="goInterments">🕊 Interments</button>
             <button class="menu-item" @click="goPlots">📦 Plots</button>
             <button class="menu-item" @click="goAddPlot">➕ Add Plot</button>
-            <button class="menu-item" @click="goMap">🗺️ Map</button>
             <button class="menu-item" @click="goMapGL">🗺️ Map (GL)</button>
 
             <div class="my-1 border-t"></div>
@@ -327,7 +345,7 @@ function exportCsv() {
 
                   <div v-if="!availablePlots.length" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
                     No available plots yet.
-                    <button class="underline ml-1" @click="goMap">Add/mark plots</button>
+                    <button class="underline ml-1" @click="goMapGL">Add/mark plots</button>
                   </div>
 
                   <!-- Reservation opt-in -->
@@ -364,7 +382,7 @@ function exportCsv() {
                   </button>
 
                   <button
-                    @click="viewApplication(app)"
+                    @click="viewApplication(app.id)"
                     class="bg-white border px-3 py-1 rounded-lg hover:bg-gray-50 text-sm"
                   >
                     View
@@ -401,6 +419,14 @@ function exportCsv() {
         v-html="l.label"
       />
     </nav>
+
+    <!-- Floating Application Viewer -->
+    <ApplicationViewModal
+      v-model:open="viewing.open"
+      :application="viewing.application"
+      :endpoints="viewing.endpoints"
+      @close="closeViewer"
+    />
   </div>
 </template>
 

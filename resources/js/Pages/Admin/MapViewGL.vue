@@ -76,6 +76,12 @@ const DRAW_STYLES = [
     paint: { 'line-color': '#111827', 'line-width': 2 } },
 ]
 
+// --- Gap tuning (feel free to tweak) ---
+const GAP_SCALE       = 1.5    // multiplies your base gaps (1.0 = as-is, 1.5 = 50% bigger)
+const EDGE_MARGIN_M   = 0.40   // shrink a little so plots can extend closer to edges (was 0.60)
+const AISLE_EVERY_ROWS= 8      // keep your aisle cadence
+const AISLE_GAP_M     = 1.40   // widen aisles a bit (was 1.20)
+
 // 2) Bethany focus
 const CENTER = { lng: 123.9498, lat: 9.9469, zoom: 18.2 }
 
@@ -88,11 +94,8 @@ const MAUSOLEUM_SIZE_M = 5
 // breathing space between plots (meters)
 const LOT_GAP_X_M   = 0.35   // left/right gap between adjacent plots
 const LOT_GAP_Y_M   = 0.35   // head/foot gap between adjacent plots
-const EDGE_MARGIN_M = 0.60   // clearance to polygon edge
 
 // aisles (walkways)
-const AISLE_EVERY_ROWS = 8   // insert an aisle every N rows
-const AISLE_GAP_M      = 1.20
 const USE_AISLES       = true
 
 // light origin-search so rows/cols align nicely
@@ -268,52 +271,80 @@ function generatePlotsForBlock(blockIdx, poly) {
   const ringAligned = rotateRing(ringM, pivot, -angleDeg)
   const bb = bboxOfRing(ringAligned)
 
-  // step sizes include breathing gaps
-  const stepX = PLOT_W_M + LOT_GAP_X_M
-  const stepY = PLOT_H_M + LOT_GAP_Y_M
+  // --- base (scaled) gaps + aisle cadence ---
+  const baseGapX = LOT_GAP_X_M * GAP_SCALE
+  const baseGapY = LOT_GAP_Y_M * GAP_SCALE
   const aisleEvery = USE_AISLES && AISLE_EVERY_ROWS > 0 && AISLE_GAP_M > 0 ? AISLE_EVERY_ROWS : 0
+
+  // trial step for origin jitter (independent of dynamic distribution)
+  const trialStepX = PLOT_W_M + baseGapX
+  const trialStepY = PLOT_H_M + baseGapY + (aisleEvery ? (AISLE_GAP_M / Math.max(1, aisleEvery)) : 0)
 
   let best = { count: -1, rects: [] }
 
-  // try several origins so rows/cols “settle” well inside the polygon
+  // try several origins so rows/cols “settle” nicely inside the polygon
   for (let xi = 0; xi < GRID_TRIALS_X; xi++) {
-    const xOffset = (xi / GRID_TRIALS_X) * stepX
+    const xOffset = (xi / GRID_TRIALS_X) * trialStepX
     for (let yi = 0; yi < GRID_TRIALS_Y; yi++) {
-      const yOffset = (yi / GRID_TRIALS_Y) * stepY
+      const yOffset = (yi / GRID_TRIALS_Y) * trialStepY
 
       const minX = bb.minX + EDGE_MARGIN_M + xOffset
       const maxX = bb.maxX - EDGE_MARGIN_M
       const minY = bb.minY + EDGE_MARGIN_M + yOffset
       const maxY = bb.maxY - EDGE_MARGIN_M
 
-      const cols = Math.ceil((maxX - minX) / stepX) + 1
-      const rows = Math.ceil((maxY - minY) / (stepY + (aisleEvery ? AISLE_GAP_M / aisleEvery : 0))) + 1
+      const availX = Math.max(0, maxX - minX)
+      const availY = Math.max(0, maxY - minY)
+
+      // 1) estimate columns/rows with scaled base gaps
+      let cols = Math.max(1, Math.floor((availX + baseGapX) / (PLOT_W_M + baseGapX)))
+      let rows = Math.max(1, Math.floor((availY + baseGapY) / (PLOT_H_M + baseGapY)))
+
+      // 2) distribute leftover space across inter-plot gaps → smoother fill to edges
+      const usedX = cols * PLOT_W_M + (cols - 1) * baseGapX
+      const leftoverX = Math.max(0, availX - usedX)
+      const extraPerGapX = cols > 1 ? leftoverX / (cols - 1) : 0
+      const stepX = PLOT_W_M + baseGapX + extraPerGapX
+
+      // For Y, include a “spread” term so rows end closer to edges even with aisles
+      const spreadAisleY = aisleEvery ? AISLE_GAP_M / aisleEvery : 0
+      const usedYNoAisle = rows * PLOT_H_M + (rows - 1) * baseGapY
+      const usedYWithSpread = usedYNoAisle + (rows - 1) * spreadAisleY
+      const leftoverY = Math.max(0, availY - usedYWithSpread)
+      const extraPerGapY = rows > 1 ? leftoverY / (rows - 1) : 0
+      const stepY = PLOT_H_M + baseGapY + extraPerGapY
 
       const rects = []
       let count = 0
 
       for (let r = 0; r < rows && count < 500; r++) {
-        // add real aisle rows: we spread the aisle width by jumping every N rows
-        const added = aisleEvery ? Math.floor(r / aisleEvery) * AISLE_GAP_M : 0
-        const y0base = minY + r * stepY + added
+        // Real aisles: every N rows, jump by full AISLE_GAP_M
+        const aisleJumps = aisleEvery ? Math.floor(r / aisleEvery) : 0
+        const y0base = minY + r * stepY + aisleJumps * AISLE_GAP_M
 
         for (let c = 0; c < cols && count < 500; c++) {
           const x0 = minX + c * stepX
 
-          // rectangle in aligned space (with gaps) → rotate back
-          const rectAligned = [[x0,y0base],[x0+PLOT_W_M,y0base],[x0+PLOT_W_M,y0base+PLOT_H_M],[x0,y0base+PLOT_H_M],[x0,y0base]]
+          // rectangle in aligned space (with dynamic gaps) → rotate back
+          const rectAligned = [
+            [x0, y0base],
+            [x0 + PLOT_W_M, y0base],
+            [x0 + PLOT_W_M, y0base + PLOT_H_M],
+            [x0, y0base + PLOT_H_M],
+            [x0, y0base],
+          ]
           const rectM = rectAligned.map(p => rotatePoint(p, pivot, angleDeg))
 
           // keep only plots fully inside the polygon
           if (!rectAllCornersInside(rectM, ringM)) continue
 
           count++
-          const lotNum = String(count).padStart(3,'0')
+          const lotNum = String(count).padStart(3, '0')
           rects.push({
             type: 'Feature',
             properties: {
-              id: `${blockIdx+1}-${lotNum}`,
-              lot_number: `${blockIdx+1}-${lotNum}`,
+              id: `${blockIdx + 1}-${lotNum}`,
+              lot_number: `${blockIdx + 1}-${lotNum}`,
               status: 'vacant',
               block: props.name,
               section: props.name,
@@ -328,7 +359,7 @@ function generatePlotsForBlock(blockIdx, poly) {
     }
   }
 
-  // (optional) add corner mausoleums if they fit fully
+  // optional corner mausoleums if they fully fit
   const features = [...best.rects]
   const ringAligned2 = rotateRing(ringM, pivot, -angleDeg)
   const bba = bboxOfRing(ringAligned2)
@@ -353,6 +384,7 @@ function generatePlotsForBlock(blockIdx, poly) {
 
   return features
 }
+
 
 
 function downloadFeatureCollection(fc, filename='bethany-block-plots.geojson') {

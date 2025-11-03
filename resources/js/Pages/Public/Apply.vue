@@ -119,7 +119,7 @@ function reset() { form.reset() }
       <div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
         <div class="flex items-center gap-3">
           <img
-            src="/images/Bethany%20Logo.png"
+            src="/images/Bethany.png"
             alt="Bethany Memorial Park logo"
             class="h-8 w-auto select-none"
             decoding="async"
