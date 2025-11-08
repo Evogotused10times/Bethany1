@@ -28,9 +28,20 @@ class Interment extends Model
         'end_at'   => 'datetime',
     ];
 
-    public function plot()        { return $this->belongsTo(Plot::class); }
-    public function application() { return $this->belongsTo(Application::class); }
-    public function reservation() { return $this->belongsTo(Reservation::class); }
+    public function plot()
+    {
+        return $this->belongsTo(Plot::class);
+    }
+
+    public function application()
+    {
+        return $this->belongsTo(Application::class);
+    }
+
+    public function reservation()
+    {
+        return $this->belongsTo(Reservation::class);
+    }
 
     /** Simple overlap check helper (not used by controller directly). */
     public function overlapsQuery()

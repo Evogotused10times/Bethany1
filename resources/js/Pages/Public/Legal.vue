@@ -1,6 +1,16 @@
 <script setup>
 import { Link } from '@inertiajs/vue3'
 import { Scale, ShieldCheck, ScrollText, Info, ExternalLink, Home } from 'lucide-vue-next'
+
+/** graceful back: go history(-1) else fall back to announcements */
+function goBack(e) {
+  e?.preventDefault?.()
+  if (window.history.length > 1) {
+    window.history.back()
+  } else {
+    window.location.href = '/announcements'
+  }
+}
 </script>
 
 <template>
@@ -11,6 +21,36 @@ import { Scale, ShieldCheck, ScrollText, Info, ExternalLink, Home } from 'lucide
     <!-- Header / Hero -->
     <header class="border-b border-emerald-100/60 bg-white/70 backdrop-blur">
       <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6">
+        <!-- Top row: Back + Actions -->
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <button
+            @click="goBack"
+            class="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-sm"
+            aria-label="Go back"
+          >
+            <!-- chevron-left (inline to avoid extra imports) -->
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+            </svg>
+            Back
+          </button>
+
+          <div class="hidden sm:flex items-center gap-2">
+            <Link
+              :href="route('landing')"
+              class="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-sm"
+            >
+              <Home class="w-4 h-4" /> Home
+            </Link>
+            <Link
+              :href="route('apply.create')"
+              class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 text-white hover:brightness-110 text-sm"
+            >
+              Apply Now
+            </Link>
+          </div>
+        </div>
+
         <div class="flex items-start justify-between gap-4">
           <div class="flex items-start gap-4">
             <div class="h-12 w-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-violet-600 text-white grid place-items-center shadow-lg">
@@ -26,21 +66,8 @@ import { Scale, ShieldCheck, ScrollText, Info, ExternalLink, Home } from 'lucide
             </div>
           </div>
 
-          <!-- Actions -->
-          <div class="hidden sm:flex items-center gap-2">
-            <Link
-              :href="route('landing')"
-              class="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-sm"
-            >
-              <Home class="w-4 h-4" /> Home
-            </Link>
-            <Link
-              :href="route('apply.create')"
-              class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-600 text-white hover:brightness-110 text-sm"
-            >
-              Apply Now
-            </Link>
-          </div>
+          <!-- Actions (mobile below) -->
+          <div class="hidden sm:flex items-center gap-2"></div>
         </div>
 
         <!-- Mobile actions -->
@@ -180,10 +207,12 @@ import { Scale, ShieldCheck, ScrollText, Info, ExternalLink, Home } from 'lucide
             Want the official text? You can review the statute and implementing rules from government sources.
           </div>
           <div class="flex gap-2">
-            <Link href="/announcements"
-                  class="px-3 py-2 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-sm">
-              Back to Announcements
-            </Link>
+            <button
+              @click="goBack"
+              class="px-3 py-2 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-sm"
+            >
+              Back
+            </button>
             <Link :href="route('apply.create')"
                   class="px-3 py-2 rounded-lg bg-emerald-600 text-white hover:brightness-110 text-sm">
               Apply for Services

@@ -75,9 +75,25 @@ function goInterments()   { go(route('admin.interments.index')) }
 function goPlots()        { go(route('admin.plots.index')) }
 function goAddPlot()      { go(route('admin.plots.create')) }
 function goMapGL()        { go(route('admin.map.gl')) }
+function goAnnouncements() { go(route('admin.announcements.index')) }
 
-/* -------- Lock logic -------- */
-function isLocked(app) { return app?.status !== 'pending' }
+/* -------- Lock logic (12-hour window) -------- */
+function isLocked(app) {
+  if (!app) return true
+
+  // Prefer backend truth (Application::$appends => is_editable)
+  if (typeof app.is_editable !== 'undefined') {
+    return app.is_editable === false
+  }
+
+  // Fallback: emulate on the client if needed
+  if (app.status === 'pending') return false
+  if (!app.decision_at) return false
+
+  const decidedAt = new Date(app.decision_at)
+  const twelveHoursMs = 12 * 60 * 60 * 1000
+  return (Date.now() - decidedAt.getTime()) > twelveHoursMs
+}
 
 /* -------- Reservation helper fields (per row) -------- */
 function initReservationFields(app) {
@@ -94,7 +110,7 @@ function initReservationFields(app) {
 
 function ensureCanUpdate(app) {
   if (isLocked(app)) {
-    Swal.fire('Locked', 'This application has already been decided and can no longer be changed.', 'info')
+    Swal.fire('Locked', 'This application is already locked and can no longer be changed.', 'info')
     return false
   }
   initReservationFields(app)
@@ -115,6 +131,7 @@ function ensureCanUpdate(app) {
   return true
 }
 
+/* -------- UPDATE STATUS + INLINE RESERVATION -------- */
 async function updateStatus(app) {
   if (!ensureCanUpdate(app)) return
   busyId.value = app.id
@@ -124,7 +141,18 @@ async function updateStatus(app) {
     admin_notes: app.admin_notes ?? null
   }
 
+  const endpoint = app.newStatus === 'approved'
+    ? route('admin.applications.approve', app.id)
+    : route('admin.applications.deny', app.id)
+
   try {
+    // 1) FIRST: approve/deny the application
+    await router.post(endpoint, approvePayload, {
+      preserveScroll: true,
+      onError: () => { throw new Error('Status update failed') },
+    })
+
+    // 2) THEN: if approved + checkbox ticked, create reservation
     if (app.newStatus === 'approved' && app.makeReservation) {
       const resPayload = {
         plot_id: app.assigned_plot_id,
@@ -134,22 +162,20 @@ async function updateStatus(app) {
         expires_at: app.res_expires_at,
         notes: app.res_notes || null,
       }
+
       await router.post(route('admin.reservations.store'), resPayload, {
         preserveScroll: true,
         onError: () => { throw new Error('Reservation failed') },
       })
     }
 
-    const endpoint = app.newStatus === 'approved'
-      ? route('admin.applications.approve', app.id)
-      : route('admin.applications.deny', app.id)
-
-    await router.post(endpoint, approvePayload, {
-      preserveScroll: true,
-      onError: () => { throw new Error('Status update failed') },
+    Swal.fire({
+      icon: 'success',
+      title: 'Updated',
+      text: `Application #${app.id} marked as ${app.newStatus}${app.makeReservation && app.newStatus === 'approved' ? ' with reservation.' : '.'}`,
+      timer: 1600,
+      showConfirmButton: false
     })
-
-    Swal.fire({ icon: 'success', title: 'Updated', text: `Application #${app.id} marked as ${app.newStatus}.`, timer: 1400, showConfirmButton: false })
   } catch (e) {
     console.error(e)
     Swal.fire('Error', e.message || 'Failed to update.', 'error')
@@ -158,8 +184,12 @@ async function updateStatus(app) {
   }
 }
 
+/* -------- Delete Application -------- */
 function deleteApplication(id, app) {
-  if (isLocked(app)) return Swal.fire('Locked', 'Approved/Denied applications cannot be deleted.', 'info')
+  if (isLocked(app)) {
+    return Swal.fire('Locked', 'This application is already locked and can no longer be deleted.', 'info')
+  }
+
   Swal.fire({
     title: 'Delete application?', text: 'This cannot be undone.', icon: 'warning',
     showCancelButton: true, confirmButtonText: 'Delete', cancelButtonText: 'Cancel'
@@ -195,48 +225,98 @@ function exportCsv() {
 </script>
 
 <template>
-  <div class="p-6 bg-gradient-to-b from-green-50 to-white min-h-screen">
-    <!-- Header -->
-    <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-3 mb-6">
+  <div class="min-h-screen bg-gradient-to-b from-green-50 via-white to-green-50 px-4 py-6 sm:px-6 lg:px-10">
+    <!-- Top: breadcrumb + title + burger -->
+    <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between mb-6">
       <div>
-        <h2 class="text-2xl font-extrabold text-green-700 tracking-tight">Applications</h2>
-        <p class="text-sm text-gray-600">Review submissions, approve with plot assignment, or deny with notes.</p>
+        <nav class="text-xs text-gray-500 mb-1 flex items-center gap-1">
+          <button class="hover:underline" @click="goDashboard">Admin</button>
+          <span>/</span>
+          <span class="text-gray-700 font-medium">Applications</span>
+        </nav>
+
+        <div class="flex items-center flex-wrap gap-3">
+          <div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-green-800 flex items-center gap-2">
+              Applications
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                MemoraBeth • Admin
+              </span>
+            </h2>
+            <p class="mt-1 text-sm text-gray-600">
+              Review submissions, assign plots, and optionally create reservations in one view.
+            </p>
+          </div>
+
+          <!-- Stats pills -->
+          <div class="flex flex-wrap gap-2 mt-2 lg:mt-0 lg:ml-4 text-xs">
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-50 text-gray-700 border border-gray-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+              Total: <b>{{ counts.total }}</b>
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-yellow-50 text-yellow-800 border border-yellow-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-yellow-400"></span>
+              Pending: <b>{{ counts.pending }}</b>
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              Approved: <b>{{ counts.approved }}</b>
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-rose-400"></span>
+              Denied: <b>{{ counts.denied }}</b>
+            </span>
+          </div>
+        </div>
       </div>
 
-      <!-- Burger -->
-      <div class="relative" ref="navRef">
+      <!-- Burger / actions -->
+      <div class="flex items-center gap-3 justify-end">
         <button
           type="button"
-          @click.stop="toggleNav"
-          class="inline-flex items-center justify-center w-10 h-10 rounded-lg border bg-white hover:bg-gray-50"
-          aria-label="Open navigation"
-          :aria-expanded="showNav ? 'true' : 'false'"
+          @click="exportCsv"
+          class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
         >
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M3 12h18M3 18h18"/>
-          </svg>
+          ⬇️ Export CSV
         </button>
 
-        <div
-          v-show="showNav"
-          class="absolute right-0 mt-2 w-64 rounded-lg border border-gray-200 bg-white shadow-lg overflow-hidden z-20"
-          role="menu"
-          @click="closeNav"
-        >
-          <div class="py-1">
-            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Navigate</div>
+        <div class="relative" ref="navRef">
+          <button
+            type="button"
+            @click.stop="toggleNav"
+            class="h-10 w-10 rounded-xl bg-white border border-gray-200 grid place-items-center shadow-sm hover:bg-gray-50"
+            aria-label="Open navigation"
+            :aria-expanded="showNav ? 'true' : 'false'"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-800" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M3 12h18M3 18h18"/>
+            </svg>
+          </button>
+
+          <div
+            v-show="showNav"
+            class="absolute right-0 mt-2 w-64 rounded-2xl border border-gray-200 bg-white shadow-xl overflow-hidden z-30"
+            role="menu"
+            @click="closeNav"
+          >
+            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500 bg-gray-50">
+              Navigate
+            </div>
             <button class="menu-item" @click="goDashboard">🏠 Dashboard</button>
             <button class="menu-item" @click="goApplications">📝 Applications</button>
             <button class="menu-item" @click="goReservations">📌 Reservations</button>
             <button class="menu-item" @click="goInterments">🕊 Interments</button>
+            <button class="menu-item" @click="goAnnouncements">📜 Announcements</button>
             <button class="menu-item" @click="goPlots">📦 Plots</button>
-            <button class="menu-item" @click="goAddPlot">➕ Add Plot</button>
+            <!-- <button class="menu-item" @click="goAddPlot">➕ Add Plot</button> -->
             <button class="menu-item" @click="goMapGL">🗺️ Map (GL)</button>
 
-            <div class="my-1 border-t"></div>
-            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Actions</div>
+            <!-- <div class="my-1 border-t"></div>
+            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">
+              Actions
+            </div>
             <button class="menu-item" @click="refresh">🔄 Refresh</button>
-            <button class="menu-item" @click="exportCsv">⬇️ Export CSV</button>
+            <button class="menu-item" @click="exportCsv">⬇️ Export CSV</button> -->
 
             <div class="my-1 border-t"></div>
             <button class="menu-item text-red-600 hover:bg-red-50" @click="logout">🚪 Logout</button>
@@ -245,12 +325,24 @@ function exportCsv() {
       </div>
     </div>
 
-    <!-- Filters / Stats -->
-    <div class="bg-white border rounded-lg shadow-sm p-4 mb-4">
-      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div class="flex items-center gap-2">
-          <input v-model="q" type="text" placeholder="Search applicant, email, service, deceased…" class="w-72 px-3 py-2 border rounded-lg text-sm" />
-          <select v-model="statusFilter" class="px-3 py-2 border rounded-lg text-sm">
+    <!-- Filters / Quick search card -->
+    <div class="bg-white/90 backdrop-blur border border-emerald-50 rounded-2xl shadow-sm mb-5">
+      <div class="px-4 py-3 sm:px-5 sm:py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative">
+            <input
+              v-model="q"
+              type="text"
+              placeholder="Search applicant, email, service, deceased…"
+              class="w-64 sm:w-80 pl-9 pr-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+            />
+            <span class="absolute left-2.5 top-2.5 text-gray-400">🔎</span>
+          </div>
+
+          <select
+            v-model="statusFilter"
+            class="px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+          >
             <option value="">All statuses</option>
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
@@ -258,164 +350,262 @@ function exportCsv() {
           </select>
         </div>
 
-        <div class="flex gap-3 text-sm">
-          <div class="px-3 py-1 rounded-full bg-gray-100 text-gray-700">Total: <span class="font-medium">{{ counts.total }}</span></div>
-          <div class="px-3 py-1 rounded-full bg-yellow-100 text-yellow-800">Pending: <span class="font-medium">{{ counts.pending }}</span></div>
-          <div class="px-3 py-1 rounded-full bg-green-100 text-green-800">Approved: <span class="font-medium">{{ counts.approved }}</span></div>
-          <div class="px-3 py-1 rounded-full bg-red-100 text-red-800">Denied: <span class="font-medium">{{ counts.denied }}</span></div>
+        <div class="flex flex-wrap gap-2 text-[11px] text-gray-500 md:justify-end">
+          <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-slate-50 border border-slate-200">
+            ⌨️ Tip: You can approve, assign a plot, and create a reservation in one step.
+          </span>
         </div>
       </div>
     </div>
 
-    <!-- Table -->
-    <div class="bg-white shadow-md rounded-lg overflow-hidden">
-      <table class="w-full text-sm text-left border-collapse">
-        <thead class="bg-green-100 text-green-800 uppercase text-xs font-semibold">
-          <tr>
-            <th class="px-4 py-3">Applicant</th>
-            <th class="px-4 py-3">Email</th>
-            <th class="px-4 py-3">Service</th>
-            <th class="px-4 py-3">Status</th>
-            <th class="px-4 py-3">Notes</th>
-            <th class="px-4 py-3 w-[300px]">Actions</th>
-          </tr>
-        </thead>
+    <!-- Table card -->
+    <div class="bg-white/95 backdrop-blur border border-gray-100 shadow-md rounded-2xl overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm text-left border-collapse">
+          <thead class="bg-gradient-to-r from-emerald-50 via-green-50 to-amber-50 text-emerald-900 uppercase text-xs font-semibold border-b border-emerald-100 sticky top-0 z-10">
+            <tr>
+              <th class="px-4 py-3">Applicant</th>
+              <th class="px-4 py-3">Email</th>
+              <th class="px-4 py-3">Service</th>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3">Notes</th>
+              <th class="px-4 py-3 w-[360px]">Actions</th>
+            </tr>
+          </thead>
 
-        <tbody>
-          <tr v-for="app in filtered" :key="app.id" class="border-t hover:bg-gray-50 transition">
-            <td class="px-4 py-3 font-medium text-gray-800">
-              <div class="flex items-center gap-2">
-                <div class="flex flex-col">
-                  <span>{{ app.applicant_name }}</span>
-                  <span class="text-xs text-gray-500">#{{ app.id }} • {{ app.created_at?.slice(0,10) }}</span>
-                </div>
-                <span v-if="isLocked(app)" class="ml-2 inline-flex items-center text-xs px-2 py-0.5 rounded-full border border-gray-300 text-gray-600">
-                  🔒 Locked
-                </span>
-              </div>
-            </td>
-
-            <td class="px-4 py-3 text-gray-600">{{ app.applicant_email }}</td>
-            <td class="px-4 py-3">{{ app.service_type }}</td>
-
-            <td class="px-4 py-3">
-              <span :class="{
-                'px-2 py-1 text-xs rounded-full font-medium': true,
-                'bg-yellow-100 text-yellow-800': app.status === 'pending',
-                'bg-green-100 text-green-800': app.status === 'approved',
-                'bg-red-100 text-red-800': app.status === 'denied'
-              }">
-                {{ app.status }}
-              </span>
-              <div v-if="app.assigned_plot_id" class="text-xs text-gray-500 mt-1">Plot: {{ app.assigned_plot_id }}</div>
-            </td>
-
-            <td class="px-4 py-3">
-              <textarea
-                v-model="app.admin_notes"
-                :disabled="isLocked(app)"
-                class="w-full px-2 py-1 border rounded text-sm"
-                :class="isLocked(app) ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''"
-                rows="2"
-                placeholder="Optional admin notes…"
-              />
-            </td>
-
-            <td class="px-4 py-3">
-              <div class="flex flex-col gap-2">
-                <select
-                  v-model="app.newStatus"
-                  :disabled="isLocked(app)"
-                  class="border rounded px-2 py-1 text-sm"
-                  :class="isLocked(app) ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''"
-                >
-                  <option disabled value="" placeholder="Choose...">Select action</option>
-                  <option value="approved">Approve</option>
-                  <option value="denied">Deny</option>
-                </select>
-
-                <div v-if="app.newStatus === 'approved' && !isLocked(app)">
-                  <label class="text-xs text-gray-600">Assign Plot</label>
-                  <select v-model="app.assigned_plot_id" class="border rounded px-2 py-1 text-sm w-full">
-                    <option disabled value="">Select a plot</option>
-                    <option v-for="p in availablePlots" :key="p.id" :value="p.id">
-                      {{ p.lot_number ?? `Plot #${p.id}` }}
-                    </option>
-                  </select>
-
-                  <div v-if="!availablePlots.length" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
-                    No available plots yet.
-                    <button class="underline ml-1" @click="goMapGL">Add/mark plots</button>
+          <tbody>
+            <tr
+              v-for="(app, idx) in filtered"
+              :key="app.id"
+              class="border-b border-gray-100"
+              :class="idx % 2 ? 'bg-white' : 'bg-slate-50/40'"
+            >
+              <!-- Applicant column -->
+              <td class="px-4 py-3 align-top">
+                <div class="flex items-start gap-3">
+                  <div class="mt-0.5 hidden sm:block">
+                    <div class="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 grid place-items-center text-xs font-semibold">
+                      {{ (app.applicant_name || '?').slice(0,2).toUpperCase() }}
+                    </div>
                   </div>
-
-                  <!-- Reservation opt-in -->
-                  <div class="mt-3 p-3 border rounded-lg bg-gray-50">
-                    <label class="flex items-center gap-2 text-sm">
-                      <input type="checkbox" v-model="app.makeReservation" @change="initReservationFields(app)" />
-                      Create a reservation for this applicant
-                    </label>
-
-                    <div v-if="app.makeReservation" class="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <div>
-                        <label class="block text-xs text-gray-600 mb-1">Start date</label>
-                        <input type="date" v-model="app.res_start_date" class="w-full border rounded px-2 py-1 text-sm" />
-                      </div>
-                      <div>
-                        <label class="block text-xs text-gray-600 mb-1">Expires at</label>
-                        <input type="date" v-model="app.res_expires_at" class="w-full border rounded px-2 py-1 text-sm" />
-                      </div>
-                      <div class="sm:col-span-3">
-                        <label class="block text-xs text-gray-600 mb-1">Reservation notes</label>
-                        <input type="text" v-model="app.res_notes" class="w-full border rounded px-2 py-1 text-sm" placeholder="Optional notes..." />
-                      </div>
+                  <div class="flex flex-col">
+                    <div class="flex items-center gap-2">
+                      <span class="font-semibold text-gray-900">
+                        {{ app.applicant_name || '—' }}
+                      </span>
+                      <span
+                        v-if="isLocked(app)"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200"
+                      >
+                        🔒 Locked
+                      </span>
+                    </div>
+                    <div class="text-xs text-gray-500">
+                      #{{ app.id }} • {{ app.created_at?.slice(0,10) || '—' }}
+                    </div>
+                    <div v-if="app.deceased_name" class="text-[11px] text-gray-500 mt-0.5">
+                      For: <span class="font-medium text-gray-700">{{ app.deceased_name }}</span>
                     </div>
                   </div>
                 </div>
+              </td>
 
-                <div class="flex flex-wrap gap-2 mt-1">
-                  <button
-                    :disabled="isLocked(app) || busyId === app.id"
-                    @click.prevent="updateStatus(app)"
-                    class="bg-green-600 text-white px-3 py-1 rounded-lg hover:bg-green-700 transition text-sm disabled:opacity-50"
-                  >
-                    {{ busyId === app.id ? 'Saving…' : 'Update' }}
-                  </button>
-
-                  <button
-                    @click="viewApplication(app.id)"
-                    class="bg-white border px-3 py-1 rounded-lg hover:bg-gray-50 text-sm"
-                  >
-                    View
-                  </button>
-
-                  <button
-                    :disabled="isLocked(app)"
-                    @click="deleteApplication(app.id, app)"
-                    class="bg-red-500 text-white px-3 py-1 rounded-lg hover:bg-red-600 transition text-sm disabled:opacity-50"
-                  >
-                    Delete
-                  </button>
+              <!-- Email -->
+              <td class="px-4 py-3 align-top text-gray-600">
+                <div class="text-xs break-all">{{ app.applicant_email || '—' }}</div>
+                <div v-if="app.applicant_phone" class="text-[11px] text-gray-500 mt-0.5">
+                  📞 {{ app.applicant_phone }}
                 </div>
-              </div>
-            </td>
-          </tr>
+              </td>
 
-          <tr v-if="!filtered.length">
-            <td colspan="6" class="px-4 py-8 text-center text-gray-500">No applications match your filters.</td>
-          </tr>
-        </tbody>
-      </table>
+              <!-- Service -->
+              <td class="px-4 py-3 align-top">
+                <div class="inline-flex items-center px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-100 text-[11px] font-medium">
+                  {{ app.service_type || '—' }}
+                </div>
+              </td>
+
+              <!-- Status -->
+              <td class="px-4 py-3 align-top">
+                <span
+                  :class="[
+                    'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold',
+                    app.status === 'pending'  && 'bg-yellow-50 text-yellow-800 border border-yellow-200',
+                    app.status === 'approved' && 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+                    app.status === 'denied'   && 'bg-rose-50 text-rose-700 border border-rose-200',
+                  ]"
+                >
+                  <span class="w-1.5 h-1.5 rounded-full mr-1"
+                        :class="{
+                          'bg-yellow-400': app.status === 'pending',
+                          'bg-emerald-500': app.status === 'approved',
+                          'bg-rose-400': app.status === 'denied'
+                        }"
+                  ></span>
+                  {{ app.status }}
+                </span>
+
+                <div v-if="app.assigned_plot_id" class="text-[11px] text-gray-500 mt-1">
+                  Plot: <span class="font-medium text-gray-700">#{{ app.assigned_plot_id }}</span>
+                </div>
+              </td>
+
+              <!-- Admin notes -->
+              <td class="px-4 py-3 align-top w-64">
+                <textarea
+                  v-model="app.admin_notes"
+                  :disabled="isLocked(app)"
+                  class="w-full px-2.5 py-1.5 border rounded-xl text-xs resize-none min-h-[56px]"
+                  :class="isLocked(app)
+                    ? 'bg-gray-50 text-gray-500 cursor-not-allowed border-dashed border-gray-200'
+                    : 'bg-white text-gray-800 border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400'"
+                  placeholder="Internal notes or context…"
+                />
+              </td>
+
+              <!-- Actions -->
+              <td class="px-4 py-3 align-top">
+                <div class="flex flex-col gap-2">
+                  <!-- Status select -->
+                  <div class="flex items-center gap-2">
+                    <select
+                      v-model="app.newStatus"
+                      :disabled="isLocked(app)"
+                      class="border rounded-lg px-2 py-1.5 text-xs w-36"
+                      :class="isLocked(app)
+                        ? 'bg-gray-50 text-gray-500 cursor-not-allowed border-gray-200'
+                        : 'bg-white text-gray-800 border-gray-200 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400'"
+                    >
+                      <option disabled value="" placeholder="Choose...">Select action</option>
+                      <option value="approved">Approve</option>
+                      <option value="denied">Deny</option>
+                    </select>
+
+                    <button
+                      :disabled="isLocked(app) || busyId === app.id"
+                      @click.prevent="updateStatus(app)"
+                      class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {{ busyId === app.id ? 'Saving…' : 'Apply' }}
+                    </button>
+                  </div>
+
+                  <!-- Approve extras: plot + reservation -->
+                  <div
+                    v-if="app.newStatus === 'approved' && !isLocked(app)"
+                    class="rounded-xl border border-emerald-100 bg-emerald-50/60 p-2.5 space-y-2"
+                  >
+                    <div>
+                      <label class="text-[11px] font-semibold text-emerald-900">Assign plot</label>
+                      <select
+                        v-model="app.assigned_plot_id"
+                        class="mt-1 border rounded-lg px-2 py-1.5 text-xs w-full bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+                      >
+                        <option disabled value="">Select a plot</option>
+                        <option v-for="p in availablePlots" :key="p.id" :value="p.id">
+                          {{ p.lot_number ?? `Plot #${p.id}` }} • {{ p.status }}
+                        </option>
+                      </select>
+
+                      <div
+                        v-if="!availablePlots.length"
+                        class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-1 flex items-center justify-between gap-1"
+                      >
+                        <span>No available plots yet.</span>
+                        <button class="underline" @click="goMapGL">Manage plots</button>
+                      </div>
+                    </div>
+
+                    <!-- Reservation opt-in -->
+                    <div class="mt-1 rounded-lg border border-emerald-100 bg-white px-2.5 py-2">
+                      <label class="flex items-center gap-2 text-xs text-emerald-900">
+                        <input type="checkbox" v-model="app.makeReservation" @change="initReservationFields(app)" />
+                        <span>Create a reservation for this applicant</span>
+                      </label>
+
+                      <div v-if="app.makeReservation" class="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label class="block text-[11px] text-gray-600 mb-1">Start date</label>
+                          <input
+                            type="date"
+                            v-model="app.res_start_date"
+                            class="w-full border rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+                          />
+                        </div>
+                        <div>
+                          <label class="block text-[11px] text-gray-600 mb-1">Expires at</label>
+                          <input
+                            type="date"
+                            v-model="app.res_expires_at"
+                            class="w-full border rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+                          />
+                        </div>
+                        <div class="sm:col-span-3">
+                          <label class="block text-[11px] text-gray-600 mb-1">Reservation notes</label>
+                          <input
+                            type="text"
+                            v-model="app.res_notes"
+                            class="w-full border rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+                            placeholder="Optional notes…"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Buttons row -->
+                  <div class="flex flex-wrap gap-2 pt-1">
+                    <button
+                      @click="viewApplication(app.id)"
+                      class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-gray-200 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50"
+                    >
+                      View
+                    </button>
+
+                    <button
+                      :disabled="isLocked(app)"
+                      @click="deleteApplication(app.id, app)"
+                      class="inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-500 text-white hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </td>
+            </tr>
+
+            <tr v-if="!filtered.length">
+              <td colspan="6" class="px-4 py-10 text-center text-gray-500">
+                <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 mb-2 text-xs text-slate-600">
+                  📭 No applications match your filters
+                </div>
+                <p class="text-sm text-gray-500">
+                  Try clearing the search or adjusting the status filter.
+                </p>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Pagination -->
-    <nav v-if="applications?.links?.length" class="mt-4 flex flex-wrap gap-2">
+    <nav
+      v-if="applications?.links?.length"
+      class="mt-5 flex flex-wrap gap-2 items-center"
+    >
       <button
         v-for="l in applications.links"
         :key="l.label"
         :disabled="!l.url"
-        @click="router.visit(l.url, { preserveScroll: true })"
-        class="px-3 py-1 rounded border text-sm"
-        :class="[ l.active ? 'bg-green-600 text-white border-green-600' : 'bg-white hover:bg-gray-50', !l.url ? 'opacity-50 cursor-not-allowed' : '' ]"
+        @click="l.url && router.visit(l.url, { preserveScroll: true })"
+        class="px-3 py-1.5 rounded-lg border text-xs font-medium"
+        :class="[
+          l.active
+            ? 'bg-emerald-600 text-white border-emerald-600'
+            : 'bg-white text-gray-700 hover:bg-gray-50 border-gray-300',
+          !l.url && 'opacity-50 cursor-not-allowed'
+        ]"
         v-html="l.label"
       />
     </nav>

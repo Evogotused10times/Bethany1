@@ -7,6 +7,7 @@ use App\Models\Reservation;
 use App\Models\Plot;
 use App\Models\Application;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class ReservationAdminController extends Controller
@@ -40,53 +41,72 @@ class ReservationAdminController extends Controller
 
         return Inertia::render('Admin/Reservations/Index', [
             'reservations'   => $query->paginate(15)->withQueryString(),
-            // Only show truly available plots in the dropdown
             'availablePlots' => Plot::available()->orderBy('id')->get(['id','lot_number','status']),
+            // feed only approved apps (with a plot) to the UI select
+            'approvedApps'   => Application::approved()
+                ->whereNotNull('assigned_plot_id')
+                ->with(['assignedPlot:id,lot_number'])
+                ->orderByDesc('id')
+                ->limit(300)
+                ->get(['id','applicant_name','applicant_email','applicant_phone','deceased_name','assigned_plot_id']),
         ]);
     }
 
     /**
      * Create a reservation.
-     * - Backfills reserved_by_* from Application if application_id is given and fields are missing.
-     * - Plot status sync is handled by Reservation model hooks (saved/deleted) to avoid duplication.
+     *
+     * - Requires a valid application_id (any status).
+     * - UI still lists only approved+assigned apps, but the endpoint can be
+     *   called from the Applications screen before approval is finalized.
+     * - Identity (name/email/phone) is locked to the application, not free-typed.
      */
     public function store(Request $request)
     {
         $data = $request->validate([
-            'plot_id'           => 'required|exists:plots,id',
-            'application_id'    => 'nullable|exists:applications,id',
-            'reserved_by_name'  => 'nullable|string|max:255',
-            'reserved_by_email' => 'nullable|email|max:255',
-            'reserved_by_phone' => 'nullable|string|max:50',
-            'status'            => 'nullable|in:pending,reserved,confirmed,cancelled,expired',
-            'start_date'        => 'nullable|date',
-            'expires_at'        => 'nullable|date|after_or_equal:start_date',
-            'notes'             => 'nullable|string',
+            'application_id'    => [
+                'required',
+                // Relaxed: just ensure the application exists.
+                // This allows creating a reservation while the app is still pending.
+                'exists:applications,id',
+            ],
+            'plot_id'           => ['required', 'exists:plots,id'],
+            'start_date'        => ['nullable', 'date'],
+            'expires_at'        => ['nullable', 'date', 'after_or_equal:start_date'],
+            'notes'             => ['nullable', 'string'],
+            'status'            => ['nullable', 'in:pending,reserved,confirmed,cancelled,expired'],
         ]);
 
-        // If linked to an application, backfill missing reserved_by_* fields from it
-        if (!empty($data['application_id'])) {
-            $app = Application::find($data['application_id']);
-            if ($app) {
-                $data['reserved_by_name']  = $data['reserved_by_name']  ?: ($app->applicant_name ?? $app->deceased_name ?? 'Unknown');
-                $data['reserved_by_email'] = $data['reserved_by_email'] ?: ($app->applicant_email ?? null);
-                $data['reserved_by_phone'] = $data['reserved_by_phone'] ?: ($app->applicant_phone ?? null);
-            }
+        $app = Application::with('assignedPlot')->findOrFail($data['application_id']);
+
+        // If an application has an assigned plot, force plot consistency.
+        if ($app->assigned_plot_id && (int) $data['plot_id'] !== (int) $app->assigned_plot_id) {
+            return back()
+                ->withErrors(['plot_id' => 'Selected plot must match the application’s assigned plot.'])
+                ->withInput();
         }
 
-        // Default status to 'reserved' if not provided
+        // Default status
         $data['status'] = $data['status'] ?? 'reserved';
 
-        // Create (Reservation model hooks will sync plot state)
-        Reservation::create($data);
+        // Copy identity from the application—no free-typing.
+        $payload = [
+            'application_id'     => $app->id,
+            'plot_id'            => $data['plot_id'] ?: $app->assigned_plot_id,
+            'reserved_by_name'   => $app->applicant_name ?? $app->deceased_name ?? 'Unknown',
+            'reserved_by_email'  => $app->applicant_email,
+            'reserved_by_phone'  => $app->applicant_phone,
+            'start_date'         => $data['start_date'] ?? null,
+            'expires_at'         => $data['expires_at'] ?? null,
+            'notes'              => $data['notes'] ?? null,
+            'status'             => $data['status'],
+        ];
+
+        Reservation::create($payload);
 
         return back()->with('success', 'Reservation created.');
     }
 
-    /**
-     * Update reservation status.
-     * - Model hooks will sync the plot state (reserve/release) automatically.
-     */
+    /** Update reservation status. */
     public function updateStatus(Request $request, Reservation $reservation)
     {
         $validated = $request->validate([
@@ -98,10 +118,7 @@ class ReservationAdminController extends Controller
         return back()->with('success', 'Reservation status updated.');
     }
 
-    /**
-     * Delete reservation.
-     * - Model hooks will release the plot if no other active reservations remain.
-     */
+    /** Delete reservation. */
     public function destroy(Reservation $reservation)
     {
         $reservation->delete();

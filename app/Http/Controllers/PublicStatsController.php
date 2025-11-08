@@ -27,12 +27,12 @@ class PublicStatsController extends Controller
                 $appsThisWeek = (int) $q->count();
             }
 
-            // Active reservations (tweak names if your table/columns differ)
+            // Active reservations = reserved + confirmed
             $reservationsActive = 0;
             if (Schema::hasTable('reservations')) {
                 $r = DB::table('reservations');
                 if (Schema::hasColumn('reservations','status')) {
-                    $r->whereIn('status', ['pending','approved','scheduled','in_progress']);
+                    $r->whereIn('status', ['reserved', 'confirmed']);
                 }
                 $reservationsActive = (int) $r->count();
             }
@@ -47,7 +47,7 @@ class PublicStatsController extends Controller
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
             ]);
-            // Keep UI alive even if SQL explodes
+
             return response()->json([
                 'appsThisWeek'       => 0,
                 'reservationsActive' => 0,

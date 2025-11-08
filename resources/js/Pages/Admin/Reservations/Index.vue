@@ -10,7 +10,8 @@ if (csrf) axios.defaults.headers.common['X-CSRF-TOKEN'] = csrf
 
 const props = defineProps({
   reservations:   { type: Object, required: true },   // Inertia paginator
-  availablePlots: { type: Array,  default: () => [] }
+  availablePlots: { type: Array,  default: () => [] },
+  approvedApps:   { type: Array,  default: () => [] }, // {id, applicant_name, applicant_email, applicant_phone, deceased_name, assigned_plot_id, assigned_plot:{lot_number}}
 })
 
 /* -------------------- State -------------------- */
@@ -19,22 +20,36 @@ const filters = reactive({ status: '', plot_id: '', q: '' })
 
 const form = reactive({
   plot_id: '',
+  application_id: '',
+  // identity is mirrored & readonly
   reserved_by_name: '',
   reserved_by_email: '',
   reserved_by_phone: '',
-  application_id: '',
   start_date: '',
   expires_at: '',
   notes: '',
 })
 
+/* pick approved application and lock identity */
+const selectedAppId = ref('')
+const selectedApp = computed(() => props.approvedApps.find(a => String(a.id) === String(selectedAppId.value)))
+
+watch(selectedApp, (a) => {
+  if (!a) return
+  form.application_id   = a.id
+  form.reserved_by_name = a.applicant_name || a.deceased_name || ''
+  form.reserved_by_email= a.applicant_email || ''
+  form.reserved_by_phone= a.applicant_phone || ''
+  if (a.assigned_plot_id) form.plot_id = String(a.assigned_plot_id)
+})
+
 /* -------------------- Helpers -------------------- */
 const statuses = [
-  { value: 'pending',   label: 'Pending',   color: 'bg-gray-200 text-gray-800 border border-gray-300' },
-  { value: 'reserved',  label: 'Reserved',  color: 'bg-yellow-100 text-yellow-900 border border-yellow-300' },
-  { value: 'confirmed', label: 'Confirmed', color: 'bg-green-100 text-green-900 border border-green-300' },
-  { value: 'cancelled', label: 'Cancelled', color: 'bg-red-100 text-red-900 border border-red-300' },
-  { value: 'expired',   label: 'Expired',   color: 'bg-slate-100 text-slate-700 border border-slate-300' },
+  { value: 'pending',   label: 'Pending',   color: 'bg-slate-100 text-slate-800 border border-slate-300' },
+  { value: 'reserved',  label: 'Reserved',  color: 'bg-amber-50 text-amber-900 border border-amber-300' },
+  { value: 'confirmed', label: 'Confirmed', color: 'bg-emerald-50 text-emerald-900 border border-emerald-300' },
+  { value: 'cancelled', label: 'Cancelled', color: 'bg-rose-50 text-rose-900 border border-rose-300' },
+  { value: 'expired',   label: 'Expired',   color: 'bg-slate-50 text-slate-700 border border-slate-300' },
 ]
 
 function statusClass(s) {
@@ -43,11 +58,12 @@ function statusClass(s) {
 }
 
 function resetForm() {
+  selectedAppId.value = ''
   form.plot_id = ''
+  form.application_id = ''
   form.reserved_by_name = ''
   form.reserved_by_email = ''
   form.reserved_by_phone = ''
-  form.application_id = ''
   form.start_date = ''
   form.expires_at = ''
   form.notes = ''
@@ -61,10 +77,16 @@ function openModal() {
 /* -------------------- CRUD -------------------- */
 async function saveReservation() {
   try {
-    if (!form.plot_id) return Swal.fire('Missing', 'Please select a plot.', 'warning')
-    if (!form.reserved_by_name.trim()) return Swal.fire('Missing', 'Please enter the reserver’s name.', 'warning')
+    if (!selectedApp.value) return Swal.fire('Missing', 'Select an approved application.', 'warning')
+    if (!form.plot_id)     return Swal.fire('Missing', 'Please select a plot.', 'warning')
 
-    await axios.post('/admin/reservations', form)
+    await axios.post('/admin/reservations', {
+      application_id: form.application_id,
+      plot_id: form.plot_id,
+      start_date: form.start_date || null,
+      expires_at: form.expires_at || null,
+      notes: form.notes || null,
+    })
     Swal.fire('Success', 'Reservation created successfully.', 'success')
     showModal.value = false
     router.reload({ only: ['reservations'] })
@@ -179,86 +201,115 @@ const pageTotals = computed(() => {
 })
 
 /* -------------------- Shortcuts -------------------- */
-onMounted(() => {
-  const handler = (e) => {
-    if (e.shiftKey && e.key.toLowerCase() === 'd') goDashboard()
-    if (e.shiftKey && e.key.toLowerCase() === 'a') goApplications()
-    if (e.shiftKey && e.key.toLowerCase() === 'i') goInterments()
-    if (e.shiftKey && e.key.toLowerCase() === 'm') goMap()
-  }
-  window.addEventListener('keydown', handler)
-  onBeforeUnmount(() => window.removeEventListener('keydown', handler))
-})
+// onMounted(() => {
+//   const handler = (e) => {
+//     if (e.shiftKey && e.key.toLowerCase() === 'd') goDashboard()
+//     if (e.shiftKey && e.key.toLowerCase() === 'a') goApplications()
+//     if (e.shiftKey && e.key.toLowerCase() === 'i') goInterments()
+//     if (e.shiftKey && e.key.toLowerCase() === 'm') goMap()
+//   }
+//   window.addEventListener('keydown', handler)
+//   onBeforeUnmount(() => window.removeEventListener('keydown', handler))
+// })
 </script>
 
 <template>
-  <div class="min-h-[80vh] bg-gradient-to-b from-green-50 to-white p-6 rounded-2xl border border-green-100">
+  <div class="min-h-screen bg-gradient-to-b from-green-50 via-white to-green-50 px-4 py-6 sm:px-6 lg:px-10">
     <!-- Header: breadcrumb + title + burger -->
-    <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-5">
+    <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between mb-6">
       <div>
-        <nav class="text-xs text-gray-500 mb-1">
-          <button class="underline hover:text-gray-700" @click="goDashboard">Admin</button>
-          <span class="mx-1">/</span>
-          <span class="text-gray-700">Reservations</span>
+        <nav class="text-xs text-gray-500 mb-1 flex items-center gap-1">
+          <button class="hover:underline" @click="goDashboard">Admin</button>
+          <span>/</span>
+          <span class="text-gray-700 font-medium">Reservations</span>
         </nav>
-        <div class="flex items-center gap-3">
-          <h2 class="text-2xl md:text-3xl font-extrabold text-green-800 tracking-tight">Reservations</h2>
-          <div class="hidden md:flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded-full text-[11px] bg-gray-50 text-gray-700 border border-gray-200">Pending: {{ pageTotals.pending }}</span>
-            <span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-50 text-amber-800 border border-amber-200">Reserved: {{ pageTotals.reserved }}</span>
-            <span class="px-2 py-0.5 rounded-full text-[11px] bg-green-50 text-green-700 border border-green-200">Confirmed: {{ pageTotals.confirmed }}</span>
-            <span class="px-2 py-0.5 rounded-full text-[11px] bg-red-50 text-red-700 border border-red-200">Cancelled: {{ pageTotals.cancelled }}</span>
-            <span class="px-2 py-0.5 rounded-full text-[11px] bg-slate-50 text-slate-700 border border-slate-200">Expired: {{ pageTotals.expired }}</span>
+        <div class="flex items-center flex-wrap gap-3">
+          <div>
+            <h2 class="text-2xl md:text-3xl font-extrabold text-green-800 tracking-tight flex items-center gap-2">
+              Reservations
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                📌 Plots • Holds
+              </span>
+            </h2>
+            <p class="text-sm text-gray-600 mt-1">
+              Manage plot reservations, statuses, expiries, and link them back to approved applications.
+            </p>
+          </div>
+
+          <!-- Status pills -->
+          <div class="hidden md:flex items-center flex-wrap gap-2 md:ml-4 text-[11px]">
+            <span class="px-2.5 py-1 rounded-full bg-slate-50 text-slate-700 border border-slate-200">
+              Pending: <b>{{ pageTotals.pending }}</b>
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+              Reserved: <b>{{ pageTotals.reserved }}</b>
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Confirmed: <b>{{ pageTotals.confirmed }}</b>
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+              Cancelled: <b>{{ pageTotals.cancelled }}</b>
+            </span>
+            <span class="px-2.5 py-1 rounded-full bg-slate-50 text-slate-700 border border-slate-200">
+              Expired: <b>{{ pageTotals.expired }}</b>
+            </span>
           </div>
         </div>
-        <p class="text-sm text-gray-600">Manage plot reservations, statuses, and expiries.</p>
       </div>
 
       <!-- Burger dropdown -->
-      <div class="relative" ref="navRef">
-        <button
-          type="button"
-          @click.stop="toggleNav"
-          class="h-10 w-10 rounded-lg bg-white border border-gray-200 grid place-items-center shadow-sm hover:bg-gray-50"
-          aria-label="Open navigation"
-          :aria-expanded="showNav ? 'true' : 'false'"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-800" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M3 12h18M3 18h18"/>
-          </svg>
-        </button>
+      <div class="flex items-center gap-3 justify-end">
+        <div class="relative" ref="navRef">
+          <button
+            type="button"
+            @click.stop="toggleNav"
+            class="h-10 w-10 rounded-xl bg-white border border-gray-200 grid place-items-center shadow-sm hover:bg-gray-50"
+            aria-label="Open navigation"
+            :aria-expanded="showNav ? 'true' : 'false'"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-800" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M3 12h18M3 18h18"/>
+            </svg>
+          </button>
 
-        <div
-          v-show="showNav"
-          class="absolute right-0 mt-2 w-60 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden z-50"
-          role="menu"
-          @click="closeNav"
-        >
-          <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Navigate</div>
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.dashboard'))">🏠 Dashboard</button>
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.applications.index'))">📝 Applications</button>
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.reservations.index'))">📌 Reservations</button>
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.interments.index'))">🕯️ Interments</button>
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.plots.index'))">📦 Plots</button>
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.plots.create'))">➕ Add Plot</button>
-          <!-- <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.map'))">🗺️ Map</button> -->
-          <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.map.gl'))">🗺️ Map (GL)</button>
-          <div class="h-px bg-gray-200 my-1"></div>
-          <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Session</div>
-          <button class="w-full text-left px-3 py-2 hover:bg-red-50 text-red-600" @click="logout">🚪 Logout</button>
+          <div
+            v-show="showNav"
+            class="absolute right-0 mt-2 w-60 bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden z-50"
+            role="menu"
+            @click="closeNav"
+          >
+            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500 bg-gray-50">Navigate</div>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.dashboard'))">🏠 Dashboard</button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.applications.index'))">📝 Applications</button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.reservations.index'))">📌 Reservations</button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.interments.index'))">🕯️ Interments</button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.plots.index'))">📦 Plots</button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.announcements.index'))">📜 Announcements</button>
+            <!-- <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.plots.create'))">➕ Add Plot</button> -->
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.map.gl'))">🗺️ Map (GL)</button>
+            <div class="h-px bg-gray-200 my-1"></div>
+            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Session</div>
+            <button class="w-full text-left px-3 py-2 hover:bg-red-50 text-red-600" @click="logout">🚪 Logout</button>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- Filters / Summary -->
-    <div class="bg-white/90 backdrop-blur border rounded-lg shadow-sm p-4 mb-4">
+    <div class="bg-white/90 backdrop-blur border border-emerald-50 rounded-2xl shadow-sm p-4 mb-5">
       <div class="flex flex-wrap items-center gap-2">
-        <select v-model="filters.status" class="px-3 py-2 border rounded-lg text-sm bg-white">
+        <select
+          v-model="filters.status"
+          class="px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+        >
           <option value="">All statuses</option>
           <option v-for="s in statuses" :key="s.value" :value="s.value">{{ s.label }}</option>
         </select>
 
-        <select v-model="filters.plot_id" class="px-3 py-2 border rounded-lg text-sm bg-white min-w-[180px]">
+        <select
+          v-model="filters.plot_id"
+          class="px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white min-w-[180px] focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+        >
           <option value="">All plots</option>
           <option v-for="p in availablePlots" :key="p.id" :value="p.id">
             {{ p.lot_number }} ({{ p.status }})
@@ -270,35 +321,43 @@ onMounted(() => {
             v-model="filters.q"
             @keyup.enter="applyFilters()"
             placeholder="Search name / email / phone…"
-            class="pl-9 pr-3 py-2 border rounded-lg text-sm w-64 bg-white"
+            class="pl-9 pr-3 py-2.5 border border-gray-200 rounded-xl text-sm w-64 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
           />
-          <span class="absolute left-2 top-2.5 text-gray-400">🔎</span>
+          <span class="absolute left-2.5 top-2.5 text-gray-400">🔎</span>
         </div>
 
         <button
           @click="applyFilters()"
-          class="px-3 py-2 rounded-lg bg-green-600 text-white text-sm hover:bg-green-700"
+          class="px-3.5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 shadow-sm"
         >
           Search
         </button>
 
-        <div class="ml-auto flex items-center gap-2 text-xs">
-          <span class="px-2 py-1 rounded-full bg-white border">Total (page): <b>{{ reservations.data?.length || 0 }}</b></span>
-          <span class="px-2 py-1 rounded-full bg-white border">Total (all): <b>{{ totalCount }}</b></span>
-          <button @click="openModal" class="px-3 py-1.5 rounded-lg bg-green-700 text-white text-xs hover:bg-green-800">
+        <div class="ml-auto flex flex-wrap items-center gap-2 text-xs">
+          <span class="px-2.5 py-1 rounded-full bg-white border border-gray-200">
+            Total (page): <b>{{ reservations.data?.length || 0 }}</b>
+          </span>
+          <span class="px-2.5 py-1 rounded-full bg-white border border-gray-200">
+            Total (all): <b>{{ totalCount }}</b>
+          </span>
+          <button
+            @click="openModal"
+            class="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 shadow-sm"
+          >
             + Add Reservation
           </button>
         </div>
       </div>
       <p class="text-[11px] text-gray-500 mt-2">
-        Shortcuts: <b>Shift+D</b> (Dashboard) • <b>Shift+A</b> (Applications) • <b>Shift+I</b> (Interments) • <b>Shift+M</b> (Map)
+        Shortcuts:
+        <b>Shift+D</b> (Dashboard) • <b>Shift+A</b> (Applications) • <b>Shift+I</b> (Interments) • <b>Shift+M</b> (Map)
       </p>
     </div>
 
     <!-- Table -->
-    <div class="overflow-x-auto bg-white rounded-xl shadow border">
+    <div class="overflow-x-auto bg-white/95 backdrop-blur rounded-2xl shadow border border-gray-100">
       <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-gray-600 uppercase text-xs sticky top-0 z-10">
+        <thead class="bg-gradient-to-r from-emerald-50 via-green-50 to-amber-50 text-gray-700 uppercase text-xs sticky top-0 z-10 border-b border-emerald-100">
           <tr>
             <th class="px-4 py-3 text-left">Plot</th>
             <th class="px-4 py-3 text-left">Reserved By</th>
@@ -312,55 +371,86 @@ onMounted(() => {
           <tr
             v-for="(res, i) in reservations.data"
             :key="res.id"
-            class="border-t"
+            class="border-t border-gray-100 hover:bg-slate-50/60 transition-colors"
             :class="i % 2 ? 'bg-white' : 'bg-slate-50/20'"
           >
-            <td class="px-4 py-3 font-medium">
-              {{ res.plot?.lot_number ?? '—' }}
-              <div class="text-[11px] text-gray-500">Status: {{ res.plot?.status ?? '—' }}</div>
+            <td class="px-4 py-3 align-top">
+              <div class="font-semibold text-gray-900">
+                {{ res.plot?.lot_number ?? '—' }}
+              </div>
+              <div class="text-[11px] text-gray-500 mt-0.5">
+                Plot status: <span class="font-medium text-gray-700">{{ res.plot?.status ?? '—' }}</span>
+              </div>
             </td>
 
-            <td class="px-4 py-3">
-              <div class="font-semibold">{{ res.reserved_by_name }}</div>
-              <div class="text-xs text-gray-500">
+            <td class="px-4 py-3 align-top">
+              <div class="font-semibold text-gray-900 flex items-center gap-2">
+                <span>{{ res.reserved_by_name || '—' }}</span>
+              </div>
+              <div class="text-xs text-gray-500 mt-0.5">
                 {{ res.reserved_by_phone || res.reserved_by_email || '—' }}
               </div>
             </td>
 
-            <td class="px-4 py-3">
-              <span class="px-2 py-1 rounded-full text-xs font-medium" :class="statusClass(res.status)">
+            <td class="px-4 py-3 align-top">
+              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium" :class="statusClass(res.status)">
+                <span
+                  class="w-1.5 h-1.5 rounded-full mr-1"
+                  :class="{
+                    'bg-slate-500': res.status === 'pending',
+                    'bg-amber-500': res.status === 'reserved',
+                    'bg-emerald-500': res.status === 'confirmed',
+                    'bg-rose-500': res.status === 'cancelled',
+                    'bg-slate-400': res.status === 'expired',
+                  }"
+                ></span>
                 {{ res.status }}
               </span>
             </td>
 
-            <td class="px-4 py-3 text-xs">
-              {{ res.start_date || '—' }} → {{ res.expires_at || '—' }}
+            <td class="px-4 py-3 align-top text-xs text-gray-700">
+              <div>
+                {{ res.start_date || '—' }}
+              </div>
+              <div class="text-[11px] text-gray-500">
+                → {{ res.expires_at || '—' }}
+              </div>
             </td>
 
-            <td class="px-4 py-3 text-xs max-w-[280px]">
-              <span class="line-clamp-2">{{ res.notes || '—' }}</span>
+            <td class="px-4 py-3 align-top text-xs max-w-[280px]">
+              <span class="line-clamp-2 text-gray-700">{{ res.notes || '—' }}</span>
             </td>
 
-            <td class="px-4 py-3 text-right space-x-2">
+            <td class="px-4 py-3 align-top text-right space-y-1">
               <select
-                class="border rounded text-xs px-2 py-1 bg-white"
+                class="border rounded-lg text-xs px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
                 v-model="res.status"
                 @change="updateStatus(res, res.status)"
               >
                 <option v-for="s in statuses" :key="s.value" :value="s.value">{{ s.label }}</option>
               </select>
-              <button class="px-2 py-1 text-xs text-red-600 hover:text-red-800" @click="destroy(res.id)">
-                Delete
-              </button>
+              <div>
+                <button
+                  class="px-2.5 py-1 text-xs text-rose-600 hover:text-rose-800 hover:underline"
+                  @click="destroy(res.id)"
+                >
+                  Delete
+                </button>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
 
       <div v-if="reservations.data.length === 0" class="p-12 text-center">
-        <div class="text-5xl mb-3">📌</div>
-        <p class="text-gray-600">No reservations match your filters.</p>
-        <button @click="openModal" class="mt-4 px-4 py-2 bg-green-700 text-white rounded-lg hover:bg-green-800">
+        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 mb-3 text-xs text-slate-600">
+          📌 No reservations match your filters
+        </div>
+        <p class="text-gray-600 text-sm">Adjust the filters, or add a new reservation linked to an approved application.</p>
+        <button
+          @click="openModal"
+          class="mt-4 px-4 py-2.5 bg-emerald-700 text-white rounded-xl text-sm font-semibold hover:bg-emerald-800 shadow-sm"
+        >
           + Add Reservation
         </button>
       </div>
@@ -372,9 +462,9 @@ onMounted(() => {
         v-for="(lnk, i) in pageLinks"
         :key="i"
         :disabled="!lnk.url"
-        class="px-3 py-1.5 text-sm rounded border"
+        class="px-3 py-1.5 text-xs rounded-lg border font-medium"
         :class="[
-          lnk.active ? 'bg-green-600 text-white border-green-600'
+          lnk.active ? 'bg-emerald-600 text-white border-emerald-600'
                      : 'bg-white text-gray-700 hover:bg-gray-50 border-gray-300',
           !lnk.url && 'opacity-50 cursor-not-allowed'
         ]"
@@ -384,61 +474,115 @@ onMounted(() => {
     </div>
 
     <!-- Create Modal -->
-    <div v-if="showModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div class="bg-white rounded-xl w-full max-w-lg p-6 shadow-lg relative">
-        <h3 class="text-lg font-semibold text-gray-800 mb-4">New Reservation</h3>
+    <div v-if="showModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+      <div class="bg-white rounded-2xl w-full max-w-lg p-6 shadow-2xl relative">
+        <h3 class="text-lg font-semibold text-gray-800 mb-1">New Reservation</h3>
+        <p class="text-xs text-gray-500 mb-4">
+          Link a reservation to an approved application and optionally auto-use its assigned plot.
+        </p>
 
         <div class="space-y-3">
           <div>
-            <label class="text-sm text-gray-600">Plot</label>
-            <select v-model="form.plot_id" class="w-full border rounded px-3 py-2 bg-white">
-              <option disabled value="">Select a Plot</option>
-              <option v-for="p in availablePlots" :key="p.id" :value="p.id">
-                {{ p.lot_number }} ({{ p.status }})
+            <label class="text-sm text-gray-600">Application (Approved)</label>
+            <select
+              v-model="selectedAppId"
+              class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+            >
+              <option disabled value="">Select an approved application</option>
+              <option v-for="a in approvedApps" :key="a.id" :value="String(a.id)">
+                #{{ a.id }} — {{ a.applicant_name }} ({{ a.deceased_name || '—' }})
+                • Plot {{ a.assigned_plot?.lot_number || a.assigned_plot_id }}
               </option>
             </select>
-            <p class="text-[11px] text-gray-500 mt-1">Tip: “Vacant” plots are ideal for new reservations.</p>
+            <p class="text-[11px] text-gray-500 mt-1">Only applications marked as <b>approved</b> are listed.</p>
           </div>
 
           <div>
-            <label class="text-sm text-gray-600">Name</label>
-            <input v-model="form.reserved_by_name" class="w-full border rounded px-3 py-2" placeholder="e.g. Juan Dela Cruz" />
+            <label class="text-sm text-gray-600">Plot</label>
+            <select
+              v-model="form.plot_id"
+              :disabled="!!selectedApp?.assigned_plot_id"
+              class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-white disabled:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+            >
+              <option disabled value="">Select a Plot</option>
+              <option v-for="p in availablePlots" :key="p.id" :value="String(p.id)">
+                {{ p.lot_number }} ({{ p.status }})
+              </option>
+            </select>
+            <p class="text-[11px] text-gray-500 mt-1">
+              If the application already has an assigned plot, it will be auto-filled here.
+            </p>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-3 gap-3">
+            <div>
+              <label class="text-sm text-gray-600">Name</label>
+              <input
+                v-model="form.reserved_by_name"
+                class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-gray-50 text-gray-700"
+                readonly
+              />
+            </div>
             <div>
               <label class="text-sm text-gray-600">Email</label>
-              <input v-model="form.reserved_by_email" type="email" class="w-full border rounded px-3 py-2" />
+              <input
+                v-model="form.reserved_by_email"
+                class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-gray-50 text-gray-700"
+                readonly
+              />
             </div>
             <div>
               <label class="text-sm text-gray-600">Phone</label>
-              <input v-model="form.reserved_by_phone" class="w-full border rounded px-3 py-2" placeholder="09xx xxx xxxx" />
+              <input
+                v-model="form.reserved_by_phone"
+                class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-gray-50 text-gray-700"
+                readonly
+              />
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label class="text-sm text-gray-600">Start Date</label>
-              <input v-model="form.start_date" type="date" class="w-full border rounded px-3 py-2" />
+              <input
+                v-model="form.start_date"
+                type="date"
+                class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+              />
             </div>
             <div>
               <label class="text-sm text-gray-600">Expires At</label>
-              <input v-model="form.expires_at" type="date" class="w-full border rounded px-3 py-2" />
+              <input
+                v-model="form.expires_at"
+                type="date"
+                class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+              />
             </div>
           </div>
 
           <div>
             <label class="text-sm text-gray-600">Notes</label>
-            <textarea v-model="form.notes" class="w-full border rounded px-3 py-2" placeholder="Optional instructions or context"></textarea>
+            <textarea
+              v-model="form.notes"
+              rows="3"
+              class="mt-1 w-full border rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-200 focus:border-emerald-400"
+              placeholder="Optional instructions or context (e.g. family preference, internal remarks)…"
+            ></textarea>
           </div>
         </div>
 
         <div class="mt-5 flex justify-end gap-2">
-          <button @click="showModal=false" class="px-3 py-2 text-sm rounded bg-gray-100 hover:bg-gray-200">
+          <button
+            @click="showModal=false"
+            class="px-3 py-2 text-sm rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200"
+          >
             Cancel
           </button>
-          <button @click="saveReservation" class="px-3 py-2 text-sm rounded bg-green-600 text-white hover:bg-green-700">
-            Save
+          <button
+            @click="saveReservation"
+            class="px-3.5 py-2 text-sm rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 shadow-sm"
+          >
+            Save Reservation
           </button>
         </div>
       </div>

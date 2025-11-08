@@ -20,6 +20,31 @@ const C = {
 }
 
 /* =========================
+   SAFE ROUTE HELPER
+   ========================= */
+function r(name, params = {}, fallback = '#') {
+  try {
+    if (typeof route === 'function' && route().has && route().has(name)) {
+      return route(name, params)
+    }
+  } catch (_) {}
+  const defaults = {
+    'admin.dashboard': '/admin',
+    'admin.applications.index': '/admin/applications',
+    'admin.reservations.index': '/admin/reservations',
+    'admin.interments.index': '/admin/interments',
+    'admin.plots.index': '/admin/plots',
+    'admin.plots.create': '/admin/plots/create',
+    'admin.map': '/admin/map',
+    'admin.map.gl': '/admin/map-gl',
+    'admin.announcements.index': '/admin/announcements',
+  }
+  return fallback !== '#'
+    ? fallback
+    : (defaults[name] ?? '#')
+}
+
+/* =========================
    PROPS (SERVER DATA)
    ========================= */
 const props = defineProps({
@@ -38,14 +63,13 @@ const query = ref('')
 function go() {
   const q = query.value.trim().toLowerCase()
   if (!q) return
-  if (q.startsWith('app'))     return router.visit(route('admin.applications.index'))
-  if (q.startsWith('res'))     return router.visit(route('admin.reservations.index'))
-  if (q.startsWith('inter'))   return router.visit(route('admin.interments.index'))
-  if (q.startsWith('map gl'))  return router.visit(route('admin.map.gl'))
-  if (q.startsWith('map'))     return router.visit(route('admin.map'))
-  if (q.startsWith('plots c')) return router.visit(route('admin.plots.create'))
-  if (q.startsWith('plots'))   return router.visit(route('admin.plots.index'))
-  return router.visit(route('admin.applications.index'))
+  if (q.startsWith('app'))     return router.visit(r('admin.applications.index'))
+  if (q.startsWith('res'))     return router.visit(r('admin.reservations.index'))
+  if (q.startsWith('inter'))   return router.visit(r('admin.interments.index'))
+  if (q.startsWith('map gl'))  return router.visit(r('admin.map.gl'))
+  if (q.startsWith('map'))     return router.visit(r('admin.map'))
+  if (q.startsWith('plots'))   return router.visit(r('admin.plots.index'))
+  return router.visit(r('admin.applications.index'))
 }
 
 /* =========================
@@ -88,7 +112,7 @@ const kpiApps = computed(() => {
       { label:'Approved', v: approved, color:'bg-violet-600', txt:'text-white' },
       { label:'Denied',   v: denied,   color:'bg-rose-500',   txt:'text-white' },
     ],
-    cta: { text: 'Open', to: route('admin.applications.index') },
+    cta: { text: 'Open', to: r('admin.applications.index') },
     icon: '📝', accent: C.purple
   }
 })
@@ -105,7 +129,7 @@ const kpiRes = computed(() => {
       { label:'Reserved',  v: reserved,  color:'bg-amber-400',  txt:'text-amber-900' },
       { label:'Confirmed', v: confirmed, color:'bg-emerald-600',txt:'text-white' },
     ],
-    cta: { text: 'Open', to: route('admin.reservations.index') },
+    cta: { text: 'Open', to: r('admin.reservations.index') },
     icon: '📌', accent: C.brown
   }
 })
@@ -122,7 +146,7 @@ const kpiInter = computed(() => {
       { label:'This Week', v: week,     color:'bg-indigo-500', txt:'text-white' },
       { label:'Completed', v: done,     color:'bg-emerald-600',txt:'text-white' },
     ],
-    cta: { text: 'Open', to: route('admin.interments.index') },
+    cta: { text: 'Open', to: r('admin.interments.index') },
     icon: '🕯️', accent: C.yellow
   }
 })
@@ -137,11 +161,11 @@ const kpiPlots = computed(() => {
     title: 'Plots', total: t,
     parts: [
       { label:'Vacant',   v: vacant,   color:'bg-emerald-600', txt:'text-white' },
-      { label:'Reserved', v: reserved,  color:'bg-amber-400',  txt:'text-amber-900' },
-      { label:'Occupied', v: occupied,  color:'bg-rose-500',   txt:'text-white' },
+      { label:'Reserved', v: reserved, color:'bg-amber-400',   txt:'text-amber-900' },
+      { label:'Occupied', v: occupied, color:'bg-rose-500',    txt:'text-white' },
     ],
     foot: { label:'Unmapped', v: unmapped, color:'bg-slate-300', txt:'text-slate-900' },
-    cta: { text: 'Manage', to: route('admin.plots.index') },
+    cta: { text: 'Manage', to: r('admin.plots.index') },
     icon: '🗺️', accent: C.purple
   }
 })
@@ -157,7 +181,7 @@ function closeAnnModal() { showAnn.value = false }
 
 const annForm = useForm({
   title: '',
-  category: 'news',    // news | event | notice
+  category: 'news',
   date: new Date().toISOString().slice(0,10),
   pinned: false,
   href: '',
@@ -174,15 +198,15 @@ const titleMax = 120
 const bodyMax  = 2000
 
 function submitAnnouncement() {
-  annForm.post(route('admin.announcements.store'), {
+  annForm.post(r('admin.announcements.store'), {
     preserveScroll: true,
     onSuccess: () => {
       annForm.reset('title','body','href','pinned')
       showAnn.value = false
-      if (!getFlash().success) {
+      if (!(getFlash()?.success)) {
         Object.assign(toast, { show:true, text:'Announcement posted.', kind:'success' })
         setTimeout(() => (toast.show = false), 2500)
-     }
+      }
     },
   })
 }
@@ -237,39 +261,39 @@ watch(() => getFlash().error, (msg) => {
           </div>
 
           <!-- Right: search + burger -->
-<div class="ml-auto flex items-center gap-2">
-  <!-- Command input (hidden on small; shows md+) -->
-  <div class="relative hidden md:flex items-center">
-    <span class="cmdk-icon absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-6-6"
-              stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </span>
+          <div class="ml-auto flex items-center gap-2">
+            <!-- Command input -->
+            <div class="relative hidden md:flex items-center">
+              <span class="cmdk-icon absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm10 2-6-6"
+                        stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
 
-    <input
-      id="cmdk"
-      v-model="query"
-      @keyup.enter="go"
-      placeholder="Jump to: apps, reservations, interments…"
-      class="w-80 max-w-full pl-9 pr-3 py-2 rounded-lg text-sm bg-white/90 border border-white/70 backdrop-blur
-             focus:outline-none focus:ring-2 focus:ring-[#6E63A6] focus:border-[#6E63A6]" />
-  </div>
+              <input
+                id="cmdk"
+                v-model="query"
+                @keyup.enter="go"
+                placeholder="Jump to: apps, reservations, interments…"
+                class="w-80 max-w-full pl-9 pr-3 py-2 rounded-lg text-sm bg-white border border-white/70
+                      focus:outline-none focus:ring-2 focus:ring-[#6E63A6] focus:border-[#6E63A6]" />
+            </div>
 
-  <button
-    class="px-3 py-2 rounded-lg text-sm font-medium text-[color:var(--ink)]
-           bg-[#F5D146] hover:brightness-95"
-    @click="go">
-    Go
-  </button>
+            <button
+              class="px-3 py-2 rounded-lg text-sm font-medium text-[color:var(--ink)]
+                    bg-[#F5D146] hover:brightness-95"
+              @click="go">
+              Go
+            </button>
 
             <!-- Burger -->
             <div class="relative" ref="navRef">
               <button
                 type="button" @click.stop="toggleNav"
-                class="h-10 w-10 rounded-xl bg-white/95 border border-white/70 grid place-items-center
-                       focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#6E63A6]"
+                class="h-10 w-10 rounded-xl bg-white border border-white/70 grid place-items-center
+                      focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#6E63A6]"
                 :aria-expanded="showNav ? 'true' : 'false'" aria-haspopup="menu"
                 aria-label="Open navigation"
               >
@@ -278,20 +302,21 @@ watch(() => getFlash().error, (msg) => {
                 </svg>
               </button>
 
+              <!-- SOLID dropdown (no glass, no backdrop-blur) -->
               <div
                 v-show="showNav"
-                class="absolute right-0 mt-2 w-64 bg-white/98 border border-gray-200 rounded-2xl shadow-2xl overflow-hidden z-50 backdrop-blur"
+                class="absolute right-0 mt-2 w-64 bg-white border border-gray-200 rounded-2xl shadow-2xl overflow-hidden z-50"
                 role="menu"
               >
-                <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Navigate</div>
-                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.applications.index'))">📝 Applications</button>
-                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.reservations.index'))">📌 Reservations</button>
-                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.interments.index'))">🕯️ Interments</button>
-                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.plots.index'))">📦 Plots</button>
-                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.plots.create'))">➕ Add Plot</button>
-                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(route('admin.map.gl'))">🗺️ Map (GL)</button>
+                <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500 bg-gray-50">Navigate</div>
+                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(r('admin.applications.index'))">📝 Applications</button>
+                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(r('admin.reservations.index'))">📌 Reservations</button>
+                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(r('admin.interments.index'))">🕯️ Interments</button>
+                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(r('admin.plots.index'))">📦 Plots</button>
+                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(r('admin.announcements.index'))">📜 Announcements</button>
+                <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goTo(r('admin.map.gl'))">🗺️ Map (GL)</button>
                 <div class="h-px bg-gray-200 my-1"></div>
-                <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Session</div>
+                <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500 bg-gray-50">Session</div>
                 <button class="w-full text-left px-3 py-2 hover:bg-red-50 text-red-600" @click="logout">🚪 Logout</button>
               </div>
             </div>
@@ -317,8 +342,8 @@ watch(() => getFlash().error, (msg) => {
         <!-- Generic KPI Card -->
         <div
           v-for="c in cards" :key="c.title"
-          class="group rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur shadow-sm p-5 transition
-                 hover:shadow-lg hover:-translate-y-[1px] focus-within:ring-2 focus-within:ring-[color:var(--accent)]/30"
+          class="group rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur-sm shadow-sm p-5 transition
+                hover:shadow-lg hover:-translate-y-[1px] focus-within:ring-2 focus-within:ring-[color:var(--accent)]/30"
           :style="{ '--accent': c.accent }"
           tabindex="0"
         >
@@ -335,14 +360,14 @@ watch(() => getFlash().error, (msg) => {
           <div class="mt-4">
             <div class="h-2.5 rounded-full bg-gray-100 overflow-hidden ring-1 ring-black/5">
               <div v-for="(p) in c.parts" :key="p.label"
-                   class="h-full inline-block"
-                   :class="p.color"
-                   :style="{ width: (c.total ? (p.v / c.total) * 100 : 0) + '%' }"></div>
+                  class="h-full inline-block"
+                  :class="p.color"
+                  :style="{ width: (c.total ? (p.v / c.total) * 100 : 0) + '%' }"></div>
             </div>
             <div class="mt-2 grid grid-cols-3 gap-1.5 text-[11px]">
               <div v-for="p in c.parts" :key="p.label"
-                   class="rounded-md px-1.5 py-1 text-center font-medium ring-1 ring-black/5"
-                   :class="[p.color, p.txt]">
+                  class="rounded-md px-1.5 py-1 text-center font-medium ring-1 ring-black/5"
+                  :class="[p.color, p.txt]">
                 {{ p.label }}: {{ p.v }} ({{ pct(p.v, c.total) }}%)
               </div>
             </div>
@@ -353,19 +378,15 @@ watch(() => getFlash().error, (msg) => {
             <Link
               :href="c.cta.to"
               class="px-3 py-2 rounded-lg text-sm font-semibold text-white
-                     bg-[color:var(--accent)] hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-[color:var(--accent)]/40"
+                    bg-[color:var(--accent)] hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-[color:var(--accent)]/40"
             >{{ c.cta.text }}</Link>
-
-            <template v-if="c.title==='Plots'">
-              <!-- NOT used here; Plots has its own card below -->
-            </template>
           </div>
         </div>
 
-        <!-- Plots (full card spans 1 col on lg, stacked on small) -->
+        <!-- Plots Card -->
         <div
-          class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur shadow-sm p-5 transition
-                 hover:shadow-lg hover:-translate-y-[1px]"
+          class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur-sm shadow-sm p-5 transition
+                hover:shadow-lg hover:-translate-y-[1px]"
           :style="{ '--accent': kpiPlots.accent }"
         >
           <div class="flex items-start justify-between">
@@ -379,17 +400,17 @@ watch(() => getFlash().error, (msg) => {
           <div class="mt-4">
             <div class="h-2.5 rounded-full bg-gray-100 overflow-hidden ring-1 ring-black/5">
               <div v-for="p in kpiPlots.parts" :key="p.label" class="h-full inline-block"
-                   :class="p.color" :style="{ width: (kpiPlots.total ? (p.v / kpiPlots.total) * 100 : 0) + '%' }"></div>
+                  :class="p.color" :style="{ width: (kpiPlots.total ? (p.v / kpiPlots.total) * 100 : 0) + '%' }"></div>
             </div>
             <div class="mt-2 grid grid-cols-3 gap-1.5 text-[11px]">
               <div v-for="p in kpiPlots.parts" :key="p.label"
-                   class="rounded-md px-1.5 py-1 text-center font-medium ring-1 ring-black/5"
-                   :class="[p.color, p.txt]">
+                  class="rounded-md px-1.5 py-1 text-center font-medium ring-1 ring-black/5"
+                  :class="[p.color, p.txt]">
                 {{ p.label }}: {{ p.v }} ({{ pct(p.v, kpiPlots.total) }}%)
               </div>
             </div>
             <div class="mt-2 text-[12px] inline-flex items-center gap-1 px-2 py-1 rounded-md"
-                 :class="[kpiPlots.foot.color, kpiPlots.foot.txt]">
+                :class="[kpiPlots.foot.color, kpiPlots.foot.txt]">
               <span class="font-medium">{{ kpiPlots.foot.label }}:</span> {{ kpiPlots.foot.v }}
             </div>
           </div>
@@ -399,10 +420,7 @@ watch(() => getFlash().error, (msg) => {
                   class="px-3 py-2 rounded-lg text-sm font-semibold text-white bg-[color:var(--accent)] hover:brightness-110">
               {{ kpiPlots.cta.text }}
             </Link>
-            <Link :href="route('admin.plots.create')" class="px-3 py-2 rounded-lg bg-white border text-sm hover:bg-gray-50">
-              + Add Plot
-            </Link>
-            <Link :href="route('admin.map.gl')" class="px-3 py-2 rounded-lg bg-white border text-sm hover:bg-gray-50">
+            <Link :href="r('admin.map.gl')" class="px-3 py-2 rounded-lg bg-white border text-sm hover:bg-gray-50">
               Map (GL)
             </Link>
           </div>
@@ -412,40 +430,48 @@ watch(() => getFlash().error, (msg) => {
       <!-- QUICK ACTIONS + RECENTS -->
       <section class="mt-8 grid gap-6 md:grid-cols-3">
         <!-- Quick Actions -->
-        <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur shadow-sm p-5">
-          <h3 class="font-semibold text-[#6E63A6] mb-3">Quick Actions</h3>
+        <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur-sm shadow-sm p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-semibold text-[#6E63A6]">Quick Actions</h3>
+            <!-- <button
+              type="button"
+              class="hidden sm:inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full bg-[#4FA07F]/10 text-[#4FA07F] hover:bg-[#4FA07F]/20"
+              @click="openAnnModal"
+            >
+              ✏️ New Announcement
+            </button> -->
+          </div>
           <div class="grid gap-2">
-            <button @click="openAnnModal"
-                    title="Post announcement"
-                    class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-[#EFFEFA] text-left">
-              📣 New Announcement
-            </button>
-            <Link :href="route('admin.announcements.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
+            <Link :href="r('admin.announcements.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
               📜 Manage Announcements
             </Link>
-            <Link :href="route('admin.applications.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
+            <Link :href="r('admin.applications.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
               📝 View Applications
             </Link>
-            <Link :href="route('admin.reservations.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
+            <Link :href="r('admin.reservations.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
               📌 Manage Reservations
             </Link>
-            <Link :href="route('admin.interments.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
+            <Link :href="r('admin.interments.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
               🕯️ Interment Bookings
             </Link>
-            <Link :href="route('admin.map.gl')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
+            <Link :href="r('admin.map.gl')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
               🗺️ Open Map (GL)
             </Link>
-            <Link :href="route('admin.plots.create')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
-              ➕ Add Plot
-            </Link>
-            <Link :href="route('admin.plots.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
+            <Link :href="r('admin.plots.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
               📦 Plots Inventory
             </Link>
           </div>
+          <button
+            type="button"
+            class="mt-3 inline-flex sm:hidden items-center gap-1 text-xs px-3 py-1.5 rounded-full bg-[#4FA07F]/10 text-[#4FA07F] hover:bg-[#4FA07F]/20"
+            @click="openAnnModal"
+          >
+            ✏️ New Announcement
+          </button>
         </div>
 
         <!-- Recent Applications -->
-        <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur shadow-sm p-5">
+        <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur-sm shadow-sm p-5">
           <h3 class="font-semibold text-[#6E63A6] mb-3">Recent Applications</h3>
           <ul class="divide-y">
             <li v-for="a in recentApplications" :key="a.id" class="py-2.5 text-sm">
@@ -482,36 +508,36 @@ watch(() => getFlash().error, (msg) => {
         </div>
 
         <!-- Recent Reservations -->
-        <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur shadow-sm p-5">
+        <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur-sm shadow-sm p-5">
           <h3 class="font-semibold text-[#6E63A6] mb-3">Recent Reservations</h3>
           <ul class="divide-y">
-            <li v-for="r in recentReservations" :key="r.id" class="py-2.5 text-sm">
+            <li v-for="rsv in recentReservations" :key="rsv.id" class="py-2.5 text-sm">
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2 min-w-0">
                   <div class="w-7 h-7 rounded-full bg-amber-100 text-amber-900 grid place-items-center text-xs font-bold">
-                    {{ (r.reserved_by_name || '?').slice(0,1).toUpperCase() }}
+                    {{ (rsv.reserved_by_name || '?').slice(0,1).toUpperCase() }}
                   </div>
                   <div class="truncate">
-                    <span class="font-medium text-gray-900">{{ r.reserved_by_name }}</span>
+                    <span class="font-medium text-gray-900">{{ rsv.reserved_by_name }}</span>
                     <span class="text-gray-500">
-                      • Plot {{ r.plot?.lot_number ?? r.plot_id }}
+                      • Plot {{ rsv.plot?.lot_number ?? rsv.plot_id }}
                     </span>
                   </div>
                 </div>
                 <span
                   class="ml-3 px-2 py-0.5 rounded-full text-[11px] font-medium"
                   :class="{
-                    'bg-slate-200 text-slate-800': r.status === 'pending',
-                    'bg-amber-100 text-amber-900': r.status === 'reserved',
-                    'bg-emerald-600 text-white': r.status === 'confirmed',
-                    'bg-rose-500 text-white': r.status === 'cancelled' || r.status === 'expired',
+                    'bg-slate-200 text-slate-800': rsv.status === 'pending',
+                    'bg-amber-100 text-amber-900': rsv.status === 'reserved',
+                    'bg-emerald-600 text-white': rsv.status === 'confirmed',
+                    'bg-rose-500 text-white': rsv.status === 'cancelled' || rsv.status === 'expired',
                   }"
                 >
-                  {{ r.status }}
+                  {{ rsv.status }}
                 </span>
               </div>
               <div class="text-[11px] text-gray-500 mt-0.5">
-                #{{ r.id }} • {{ r.start_date || '—' }} → {{ r.expires_at || '—' }}
+                #{{ rsv.id }} • {{ rsv.start_date || '—' }} → {{ rsv.expires_at || '—' }}
               </div>
             </li>
             <li v-if="!recentReservations.length" class="text-sm text-gray-500 py-6 text-center">
@@ -545,7 +571,7 @@ watch(() => getFlash().error, (msg) => {
                 <div>
                   <label class="block text-sm font-medium text-gray-700 mb-1">Title</label>
                   <input v-model="annForm.title" :maxlength="titleMax" type="text"
-                         class="w-full rounded-lg border px-3 py-2 text-sm border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]" />
+                        class="w-full rounded-lg border px-3 py-2 text-sm border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]" />
                   <div class="mt-1 text-[11px] text-gray-500">{{ titleChars }} / {{ titleMax }}</div>
                   <p v-if="annForm.errors.title" class="text-sm text-red-600 mt-1">{{ annForm.errors.title }}</p>
                 </div>
@@ -572,15 +598,15 @@ watch(() => getFlash().error, (msg) => {
                 <div>
                   <label class="block text-sm font-medium text-gray-700 mb-1">Optional Link (URL)</label>
                   <input v-model="annForm.href" type="url" placeholder="https://example.com/details"
-                         class="w-full rounded-lg border px-3 py-2 text-sm border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]" />
+                        class="w-full rounded-lg border px-3 py-2 text-sm border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]" />
                   <p v-if="annForm.errors.href" class="text-sm text-red-600 mt-1">{{ annForm.errors.href }}</p>
                 </div>
 
                 <div>
                   <label class="block text-sm font-medium text-gray-700 mb-1">Body</label>
                   <textarea v-model="annForm.body" :maxlength="bodyMax" rows="7"
-                            class="w-full rounded-lg border px-3 py-2 text-sm border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]"
-                            placeholder="Write the announcement…"></textarea>
+                          class="w-full rounded-lg border px-3 py-2 text-sm border-gray-300 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]"
+                          placeholder="Write the announcement…"></textarea>
                   <div class="mt-1 text-[11px] text-gray-500">{{ bodyChars }} / {{ bodyMax }}</div>
                   <p v-if="annForm.errors.body" class="text-sm text-red-600 mt-1">{{ annForm.errors.body }}</p>
                 </div>
@@ -627,11 +653,11 @@ watch(() => getFlash().error, (msg) => {
                 leave-from-class="opacity-100 translate-y-0"
                 leave-to-class="opacity-0 translate-y-2">
       <div v-if="toast.show"
-           class="fixed bottom-4 right-4 z-50 rounded-xl px-4 py-3 text-sm shadow-lg border
-                  bg-white/95 backdrop-blur"
-           :class="toast.kind==='success' ? 'border-emerald-200 text-emerald-800'
+            class="fixed bottom-4 right-4 z-50 rounded-xl px-4 py-3 text-sm shadow-lg border
+                  bg-white"
+            :class="toast.kind==='success' ? 'border-emerald-200 text-emerald-800'
                                           : 'border-rose-200 text-rose-700'"
-           role="status" aria-live="polite">
+            role="status" aria-live="polite">
         <span v-if="toast.kind==='success'">✅</span>
         <span v-else>⚠️</span>
         <span class="ml-2">{{ toast.text }}</span>
@@ -644,7 +670,7 @@ watch(() => getFlash().error, (msg) => {
 * { transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, border-color .18s ease, transform .18s ease; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
-/* Hero rounding on small screens should still feel premium */
+/* Hero rounding on small screens */
 @media (max-width: 640px) {
   .rounded-b-\[2rem\] {
     border-bottom-left-radius: 1.25rem;
@@ -652,7 +678,7 @@ watch(() => getFlash().error, (msg) => {
   }
 }
 
-/* Clamp helper for preview text (Tailwind plugin-free) */
+/* Clamp helper for preview text */
 .line-clamp-5 {
   display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
 }
@@ -660,14 +686,8 @@ watch(() => getFlash().error, (msg) => {
 /* Focus ring for keyboard nav */
 :focus-visible { outline: 2px solid rgba(110, 99, 166, .45); outline-offset: 2px; }
 
-/* Subtle hover elevation for cards via shadow + lift is handled in utility classes */
-/* --- Runaway SVG guard + command icon helpers --- */
 svg { width: auto; height: auto; }
-
 .cmdk-icon svg { width: 1rem; height: 1rem; }
 .cmdk-icon { pointer-events: none; }
-
-/* keep the input above siblings if something overlaps */
 #cmdk { position: relative; z-index: 1; }
-
 </style>

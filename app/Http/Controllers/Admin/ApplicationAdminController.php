@@ -36,12 +36,12 @@ class ApplicationAdminController extends Controller
      * - Requires assigned_plot_id.
      * - Sets application to approved and keeps plot 'reserved' unless it is already 'occupied' or has active reservation.
      * - Sends email to applicant (guarded).
+     * - Can only be changed within 12 hours of the last decision (see Application::isEditable()).
      */
     public function approve(Request $request, Application $application)
     {
-        // Guard BEFORE any state change
-        if ($application->status !== 'pending') {
-            return $this->errorResponse($request, 'This application is already decided and cannot be changed.');
+        if (! $application->isEditable()) {
+            return $this->errorResponse($request, 'This application is already locked and can no longer be changed.');
         }
 
         $data = $request->validate([
@@ -58,6 +58,7 @@ class ApplicationAdminController extends Controller
                 'status'           => 'approved',
                 'assigned_plot_id' => $plot->id,
                 'admin_notes'      => $data['admin_notes'] ?? null,
+                'decision_at'      => now(),
             ]);
 
             // If there is no active reservation, keep the plot reserved (blocked)
@@ -66,7 +67,7 @@ class ApplicationAdminController extends Controller
                 ->whereIn('status', ['reserved', 'confirmed'])
                 ->exists();
 
-            if (!$hasActive && $plot->status !== 'occupied') {
+            if (! $hasActive && $plot->status !== 'occupied') {
                 $plot->status = 'reserved';
                 $plot->save();
             }
@@ -74,7 +75,7 @@ class ApplicationAdminController extends Controller
             // Email (guarded)
             if (!empty($application->applicant_email)) {
                 Mail::to($application->applicant_email)->send(
-                    new ApplicationStatusToApplicant($application, [
+                    new ApplicationStatusToApplicant($application->fresh(), [
                         'plot'        => $plot,
                         'reservation' => Reservation::where('plot_id', $plot->id)->latest()->first(),
                         'action'      => 'approved',
@@ -89,12 +90,12 @@ class ApplicationAdminController extends Controller
     /**
      * Deny an application:
      * - Denies and notifies (optional).
+     * - Can only be changed within 12 hours of the last decision.
      */
     public function deny(Request $request, Application $application)
     {
-        // Guard BEFORE any state change
-        if ($application->status !== 'pending') {
-            return $this->errorResponse($request, 'This application is already decided and cannot be changed.');
+        if (! $application->isEditable()) {
+            return $this->errorResponse($request, 'This application is already locked and can no longer be changed.');
         }
 
         $data = $request->validate([
@@ -105,11 +106,12 @@ class ApplicationAdminController extends Controller
             $application->update([
                 'status'      => 'denied',
                 'admin_notes' => $data['admin_notes'] ?? null,
+                'decision_at' => now(),
             ]);
 
             if (!empty($application->applicant_email)) {
                 Mail::to($application->applicant_email)->send(
-                    new ApplicationStatusToApplicant($application, ['action' => 'denied'])
+                    new ApplicationStatusToApplicant($application->fresh(), ['action' => 'denied'])
                 );
             }
         });
@@ -126,24 +128,28 @@ class ApplicationAdminController extends Controller
             'status' => 'required|in:approved,denied',
         ]);
 
-        if ($application->status !== 'pending') {
-            return $this->errorResponse($request, 'This application is already decided and cannot be changed.');
+        if (! $application->isEditable()) {
+            return $this->errorResponse($request, 'This application is already locked and can no longer be changed.');
         }
 
-        $application->update(['status' => $data['status']]);
+        $application->update([
+            'status'      => $data['status'],
+            'decision_at' => now(),
+        ]);
 
         return $this->okResponse($request, 'Application status updated successfully.');
     }
 
-    // ---- Standard CRUD (unchanged) ----
+    // ---- Standard CRUD ----
 
     public function store(Request $request)
     {
         $data = $request->validate([
             'applicant_name'  => 'required|string|max:255',
-            'applicant_email' => 'required|email',
+            'applicant_email' => 'required|email|max:255',
+            'applicant_phone' => 'nullable|string|max:50',
             'service_type'    => 'required|in:Lawn Lot,Garden Lot,Mausoleum,Community Vaults',
-            'status'          => 'nullable|string',
+            'status'          => 'nullable|string|in:pending,approved,denied',
             'remarks'         => 'nullable|string',
         ]);
 
@@ -156,9 +162,10 @@ class ApplicationAdminController extends Controller
     {
         $data = $request->validate([
             'applicant_name'  => 'required|string|max:255',
-            'applicant_email' => 'required|email',
+            'applicant_email' => 'required|email|max:255',
+            'applicant_phone' => 'nullable|string|max:50',
             'service_type'    => 'required|in:Lawn Lot,Garden Lot,Mausoleum,Community Vaults',
-            'status'          => 'nullable|string',
+            'status'          => 'nullable|string|in:pending,approved,denied',
             'remarks'         => 'nullable|string',
         ]);
 
@@ -169,8 +176,11 @@ class ApplicationAdminController extends Controller
 
     public function destroy(Application $application)
     {
-        if ($application->status !== 'pending') {
-            return back()->withErrors(['status' => 'Approved/Denied applications cannot be deleted.']);
+        // Allow delete only while the application is still editable
+        if (! $application->isEditable()) {
+            return back()->withErrors([
+                'status' => 'This application is already locked and can no longer be deleted.',
+            ]);
         }
 
         $application->delete();
@@ -194,13 +204,15 @@ class ApplicationAdminController extends Controller
                 'applicant_phone'  => $application->applicant_phone,
                 'applicant_address'=> $application->applicant_address,
                 'service_type'     => $application->service_type,
-                'schedule_date'    => $application->schedule_date,
-                'schedule_time'    => $application->schedule_time,
+                'schedule_date'    => $application->schedule_date ?? null,
+                'schedule_time'    => $application->schedule_time ?? null,
                 'deceased_name'    => $application->deceased_name,
                 'remarks'          => $application->remarks,
                 'created_at'       => $application->created_at,
                 'updated_at'       => $application->updated_at,
                 'assigned_plot_id' => $application->assigned_plot_id,
+                'decision_at'      => $application->decision_at,
+                'is_editable'      => $application->isEditable(),
                 'plot' => $application->assignedPlot ? [
                     'lot_number' => $application->assignedPlot->lot_number,
                     'section'    => optional($application->assignedPlot->section)->name,
@@ -211,8 +223,6 @@ class ApplicationAdminController extends Controller
             ],
             'endpoints' => [
                 'back'    => route('admin.applications.index'),
-                // Use your actual edit/show route names; change if you have a dedicated edit route
-                // 'edit' => route('admin.applications.edit', $application),
                 'approve' => route('admin.applications.approve', $application),
                 'deny'    => route('admin.applications.deny',    $application),
                 'delete'  => route('admin.applications.destroy', $application),

@@ -2,7 +2,7 @@
 /* =========================================================================
    Imports
    ========================================================================= */
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, watch, onBeforeUnmount } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import maplibregl from 'maplibre-gl'
@@ -14,7 +14,31 @@ import '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css'
    UI State (burger / sidebar)
    ========================================================================= */
 const ui = ref({ menuOpen: true }) // open by default; forced open on md+ via CSS
-const logoUrl = '/images/Bethany Logo.png'
+const logoUrl = '/images/Bethany.png'
+
+/* Top-right nav dropdown (same pattern as other pages) */
+const showNav = ref(false)
+const navRef  = ref(null)
+
+function toggleNav() { showNav.value = !showNav.value }
+function closeNav()  { showNav.value = false }
+
+function logout() {
+  closeNav()
+  router.post('/logout', {}, { onSuccess: () => router.visit('/') })
+}
+
+function onDocClick(e) {
+  if (navRef.value && !navRef.value.contains(e.target)) closeNav()
+}
+
+/* Global navigation helpers, reused by header + logo control */
+function goDashboard()    { router.visit('/admin') }
+function goApplications() { router.visit('/admin/applications') }
+function goReservations() { router.visit('/admin/reservations') }
+function goInterments()   { router.visit('/admin/interments') }
+function goPlots()        { router.visit('/admin/plots') }
+function goAnnouncements()        { router.visit('/admin/announcements') }
 
 /* =========================================================================
    Brand (gradient + palette)
@@ -77,23 +101,22 @@ const DRAW_STYLES = [
 ]
 
 // --- Gap tuning (feel free to tweak) ---
-const GAP_SCALE       = 1.5    // multiplies your base gaps (1.0 = as-is, 1.5 = 50% bigger)
-const EDGE_MARGIN_M   = 0.40   // shrink a little so plots can extend closer to edges (was 0.60)
-const AISLE_EVERY_ROWS= 8      // keep your aisle cadence
-const AISLE_GAP_M     = 1.40   // widen aisles a bit (was 1.20)
+const GAP_SCALE       = 1.5
+const EDGE_MARGIN_M   = 0.40
+const AISLE_EVERY_ROWS= 8
+const AISLE_GAP_M     = 1.40
 
 // 2) Bethany focus
 const CENTER = { lng: 123.9498, lat: 9.9469, zoom: 18.2 }
 
-// 3) Plot packing defaults (size)
 // 3) Plot packing defaults (size)
 const PLOT_W_M = 1.0
 const PLOT_H_M = 2.5
 const MAUSOLEUM_SIZE_M = 5
 
 // breathing space between plots (meters)
-const LOT_GAP_X_M   = 0.35   // left/right gap between adjacent plots
-const LOT_GAP_Y_M   = 0.35   // head/foot gap between adjacent plots
+const LOT_GAP_X_M   = 0.35
+const LOT_GAP_Y_M   = 0.35
 
 // aisles (walkways)
 const USE_AISLES       = true
@@ -101,7 +124,6 @@ const USE_AISLES       = true
 // light origin-search so rows/cols align nicely
 const GRID_TRIALS_X = 6
 const GRID_TRIALS_Y = 6
-        // OFF for full fill; set true to re-enable aisles
 
 // 4) Block → service mapping
 const BLOCKS = [
@@ -271,18 +293,15 @@ function generatePlotsForBlock(blockIdx, poly) {
   const ringAligned = rotateRing(ringM, pivot, -angleDeg)
   const bb = bboxOfRing(ringAligned)
 
-  // --- base (scaled) gaps + aisle cadence ---
   const baseGapX = LOT_GAP_X_M * GAP_SCALE
   const baseGapY = LOT_GAP_Y_M * GAP_SCALE
   const aisleEvery = USE_AISLES && AISLE_EVERY_ROWS > 0 && AISLE_GAP_M > 0 ? AISLE_EVERY_ROWS : 0
 
-  // trial step for origin jitter (independent of dynamic distribution)
   const trialStepX = PLOT_W_M + baseGapX
   const trialStepY = PLOT_H_M + baseGapY + (aisleEvery ? (AISLE_GAP_M / Math.max(1, aisleEvery)) : 0)
 
   let best = { count: -1, rects: [] }
 
-  // try several origins so rows/cols “settle” nicely inside the polygon
   for (let xi = 0; xi < GRID_TRIALS_X; xi++) {
     const xOffset = (xi / GRID_TRIALS_X) * trialStepX
     for (let yi = 0; yi < GRID_TRIALS_Y; yi++) {
@@ -296,17 +315,14 @@ function generatePlotsForBlock(blockIdx, poly) {
       const availX = Math.max(0, maxX - minX)
       const availY = Math.max(0, maxY - minY)
 
-      // 1) estimate columns/rows with scaled base gaps
       let cols = Math.max(1, Math.floor((availX + baseGapX) / (PLOT_W_M + baseGapX)))
       let rows = Math.max(1, Math.floor((availY + baseGapY) / (PLOT_H_M + baseGapY)))
 
-      // 2) distribute leftover space across inter-plot gaps → smoother fill to edges
       const usedX = cols * PLOT_W_M + (cols - 1) * baseGapX
       const leftoverX = Math.max(0, availX - usedX)
       const extraPerGapX = cols > 1 ? leftoverX / (cols - 1) : 0
       const stepX = PLOT_W_M + baseGapX + extraPerGapX
 
-      // For Y, include a “spread” term so rows end closer to edges even with aisles
       const spreadAisleY = aisleEvery ? AISLE_GAP_M / aisleEvery : 0
       const usedYNoAisle = rows * PLOT_H_M + (rows - 1) * baseGapY
       const usedYWithSpread = usedYNoAisle + (rows - 1) * spreadAisleY
@@ -318,24 +334,15 @@ function generatePlotsForBlock(blockIdx, poly) {
       let count = 0
 
       for (let r = 0; r < rows && count < 500; r++) {
-        // Real aisles: every N rows, jump by full AISLE_GAP_M
         const aisleJumps = aisleEvery ? Math.floor(r / aisleEvery) : 0
         const y0base = minY + r * stepY + aisleJumps * AISLE_GAP_M
 
         for (let c = 0; c < cols && count < 500; c++) {
           const x0 = minX + c * stepX
 
-          // rectangle in aligned space (with dynamic gaps) → rotate back
-          const rectAligned = [
-            [x0, y0base],
-            [x0 + PLOT_W_M, y0base],
-            [x0 + PLOT_W_M, y0base + PLOT_H_M],
-            [x0, y0base + PLOT_H_M],
-            [x0, y0base],
-          ]
+          const rectAligned = buildRectRingAligned(x0, y0base, PLOT_W_M, PLOT_H_M)
           const rectM = rectAligned.map(p => rotatePoint(p, pivot, angleDeg))
 
-          // keep only plots fully inside the polygon
           if (!rectAllCornersInside(rectM, ringM)) continue
 
           count++
@@ -359,7 +366,6 @@ function generatePlotsForBlock(blockIdx, poly) {
     }
   }
 
-  // optional corner mausoleums if they fully fit
   const features = [...best.rects]
   const ringAligned2 = rotateRing(ringM, pivot, -angleDeg)
   const bba = bboxOfRing(ringAligned2)
@@ -384,8 +390,6 @@ function generatePlotsForBlock(blockIdx, poly) {
 
   return features
 }
-
-
 
 function downloadFeatureCollection(fc, filename='bethany-block-plots.geojson') {
   const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' })
@@ -414,7 +418,6 @@ function initMap() {
     loadPlots()
     registerClickHandler()
 
-    // helper marker: drag to capture new CENTER in console
     const marker = document.createElement('div')
     marker.style.cssText = 'width:10px;height:10px;border-radius:50%;background:#ef4444;border:2px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.2)'
     new maplibregl.Marker({ element: marker, draggable: true })
@@ -427,7 +430,6 @@ function initMap() {
 
   initDrawControls()
 
-  // Close sidebar on map click (mobile)
   map.value.on('click', () => {
     if (window.innerWidth < 768 && ui.value.menuOpen) ui.value.menuOpen = false
   })
@@ -451,7 +453,6 @@ async function loadPlots() {
         id: lineLayerId, type: 'line', source: plotsSourceId,
         paint: { 'line-color': '#ffffff', 'line-opacity': 0.65, 'line-width': 0.8 }
       })
-      // highlight for bulk selection
       map.value.addLayer({
         id: 'plots-selected',
         type: 'line',
@@ -512,9 +513,9 @@ function fitToData(fc) {
 }
 
 /* ---- Feature-state helpers for bulk selection ---- */
-function setSelectedState(id, selected) {
+function setSelectedState(id, selectedFlag) {
   if (!map.value?.getSource(plotsSourceId)) return
-  map.value.setFeatureState({ source: plotsSourceId, id }, { selected })
+  map.value.setFeatureState({ source: plotsSourceId, id }, { selected: selectedFlag })
 }
 function togglePlotSelection(id) {
   if (!id) return
@@ -596,25 +597,44 @@ function registerClickHandler() {
     if (!features.length) return
 
     const f = features[0]
-    selected.value = f.properties
+    const plotId = f.properties?.id ?? f.id
 
-    // In bulk mode, clicking toggles selection instead of popup
+    selected.value = {
+      ...(f.properties || {}),
+      id: plotId,
+    }
+
     if (bulk.value.enabled && (f.layer?.id === fillLayerId || f.layer?.id === lineLayerId)) {
-      const fid = f.id ?? f.properties?.id
-      if (fid) togglePlotSelection(fid)
+      if (plotId) togglePlotSelection(plotId)
       return
     }
 
+    const s   = f.properties.status
+    const occ = f.properties.occupant_name
+
     const html = `
-      <div style="font-size:12px;min-width:200px">
-        <div><strong>Lot:</strong> ${f.properties.lot_number ?? '—'}
-          <span style="background:${statusColor(f.properties.status)}22;border:1px solid ${statusColor(f.properties.status)};border-radius:9999px;padding:1px 6px;margin-left:4px;font-size:10px;">
-            ${f.properties.status}
+      <div style="font-size:12px;min-width:220px">
+        <div style="margin-bottom:4px;">
+          <strong>Lot:</strong> ${f.properties.lot_number ?? '—'}
+          <span style="
+            background:${statusColor(s)}22;
+            border:1px solid ${statusColor(s)};
+            border-radius:9999px;
+            padding:1px 6px;
+            margin-left:4px;
+            font-size:10px;
+          ">
+            ${s || '—'}
           </span>
         </div>
         ${f.properties.section ? `<div><strong>Section:</strong> ${f.properties.section}</div>` : ''}
-        ${f.properties.occupant_name ? `<div><strong>Occupant:</strong> ${f.properties.occupant_name}</div>` : ''}
-        ${f.properties.price ? `<div><strong>Price:</strong> ₱${Number(f.properties.price).toLocaleString()}</div>` : ''}
+
+        ${
+          (s === 'occupied' || s === 'reserved')
+            ? `<div><strong>${s === 'reserved' ? 'Reserved for' : 'Occupant'}:</strong> ${occ || '(no name set)'}</div>`
+            : ''
+        }
+
         <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
           <button id="openPlotBtn" style="background:${BRAND.emerald};color:#fff;border:none;border-radius:6px;padding:5px 8px;cursor:pointer;">Open</button>
           <button id="deletePlotBtn" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:5px 8px;cursor:pointer;">Delete</button>
@@ -624,15 +644,22 @@ function registerClickHandler() {
     new maplibregl.Popup().setLngLat(e.lngLat).setHTML(html).addTo(map.value)
 
     setTimeout(() => {
-      document.getElementById('openPlotBtn')?.addEventListener('click', () =>
-        router.visit(route('admin.plots.index', { plot_id: f.properties.id }))
-      )
-      document.getElementById('deletePlotBtn')?.addEventListener('click', () =>
-        handleDelete(f.properties.id)
-      )
+      const openBtn   = document.getElementById('openPlotBtn')
+      const deleteBtn = document.getElementById('deletePlotBtn')
+
+      if (openBtn && plotId) {
+        openBtn.addEventListener('click', () => {
+          router.visit(route('admin.plots.index', { plot_id: plotId }))
+        })
+      }
+
+      if (deleteBtn && plotId) {
+        deleteBtn.addEventListener('click', () => handleDelete(plotId))
+      }
     }, 0)
   })
 }
+
 async function handleDelete(id) {
   if (!id) return
   if (!confirm('Delete this plot? This cannot be undone.')) return
@@ -696,7 +723,6 @@ function generateAll() {
     return
   }
 
-  // Find centroids (in meters) to order 3 left-column blocks from north→south
   const items = polys.map(p => {
     const ringM = ringLngLatToMeters(p.geometry.coordinates[0])
     if (ringM[0][0] !== ringM[ringM.length-1][0] || ringM[0][1] !== ringM[ringM.length-1][1]) {
@@ -706,7 +732,6 @@ function generateAll() {
     return { feature: p, cx, cy }
   })
 
-  // Split into left column (3) vs right column (1) by X
   const xs = items.map(i => i.cx).sort((a,b)=>a-b)
   const medianX = (xs[1] + xs[2]) / 2
   const leftCol  = items.filter(i => i.cx <= medianX)
@@ -726,15 +751,13 @@ function generateAll() {
     return
   }
 
-  // Order left column north→south (meters: larger Y = more north)
-leftCol.sort((a,b) => b.cy - a.cy)
+  leftCol.sort((a,b) => b.cy - a.cy)
 
-  // Map to blocks
   const orderedForBlocks = [
-  leftCol[0].feature, // BLOCK 1 (top-left)
-  leftCol[1].feature, // BLOCK 2 (middle-left)
-  leftCol[2].feature, // BLOCK 3 (bottom-left)
-  rightCol[0].feature // BLOCK 4 (right)
+    leftCol[0].feature, // BLOCK 1 (top-left)
+    leftCol[1].feature, // BLOCK 2 (middle-left)
+    leftCol[2].feature, // BLOCK 3 (bottom-left)
+    rightCol[0].feature // BLOCK 4 (right)
   ]
 
   const out = { type: 'FeatureCollection', features: [] }
@@ -749,13 +772,19 @@ leftCol.sort((a,b) => b.cy - a.cy)
 /* =========================================================================
    Lifecycle
    ========================================================================= */
-onMounted(() => { initMap() })
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  initMap()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+})
 watch([filterStatus, filterSection], applyFilters)
 
 // Simple logo control shown on the map (bottom-right)
 class LogoControl {
-  onAdd(map) {
-    this._map = map
+  onAdd(mapInstance) {
+    this._map = mapInstance
     const el = document.createElement('div')
     el.className = 'maplibregl-ctrl map-logo-ctrl'
     el.innerHTML = `
@@ -763,7 +792,7 @@ class LogoControl {
     `
     el.title = 'Go to Dashboard'
     el.addEventListener('click', () => {
-      try { router.visit(route('admin.dashboard')) } catch (_) {}
+      try { goDashboard() } catch (_) {}
     })
     this._container = el
     return el
@@ -773,19 +802,26 @@ class LogoControl {
     this._map = undefined
   }
 }
-
 </script>
 
 <template>
   <!-- PAGE WRAPPER -->
-  <div class="h-screen w-full bg-gradient-to-b from-[#F7FCF9] to-white relative">
-
+  <div
+    class="h-screen w-full bg-gradient-to-b from-[#F7FCF9] to-white relative flex flex-col overflow-hidden"
+  >
     <!-- Top brand accent (thin gradient bar) -->
-    <div class="fixed top-0 left-0 right-0 h-1.5 z-[60]"
-         :style="{ background:`linear-gradient(90deg, ${BRAND.emerald}, ${BRAND.yellow}, ${BRAND.violet})` }"></div>
+    <div
+      class="fixed top-0 left-0 right-0 h-1.5 z-[60]"
+      :style="{ background:`linear-gradient(90deg, ${BRAND.emerald}, ${BRAND.yellow}, ${BRAND.violet})` }"
+    ></div>
 
     <!-- HEADER -->
-    <header class="h-16 pl-2 pr-3 md:px-4 flex items-center gap-3 border-b sticky top-1.5 z-50 bg-white/85 backdrop-blur supports-[backdrop-filter]:bg-white/70 shadow-[0_1px_0_0_rgba(79,160,127,.08)] border-[rgba(79,160,127,0.28)] rounded-b-xl mx-2">
+    <header
+      class="h-16 pl-2 pr-3 md:px-4 flex items-center gap-3 border-b z-50
+             bg-white/85 backdrop-blur supports-[backdrop-filter]:bg-white/70
+             shadow-[0_1px_0_0_rgba(79,160,127,.08)] border-[rgba(79,160,127,0.28)]
+             rounded-b-xl mx-2 mt-1.5 flex-shrink-0"
+    >
       <!-- Burger (mobile) -->
       <button
         class="inline-flex md:hidden items-center justify-center w-10 h-10 rounded-lg border hover:bg-[#EFFEFA] text-slate-700"
@@ -795,57 +831,111 @@ class LogoControl {
         ☰
       </button>
 
-      <!-- Title -->
-      <div class="flex items-center gap-2">
-        <img
-  :src="logoUrl"
-  alt="Logo"
-  class="h-9 w-9 rounded-xl ring-2 ring-[#4FA07F]/40 shadow-sm bg-white object-contain p-1"
-/>
+      <!-- Title + breadcrumb -->
+      <div class="flex flex-col gap-1">
+        <nav class="text-[11px] text-gray-500 flex items-center gap-1">
+          <button class="hover:underline" @click="goDashboard">Admin</button>
+          <span>/</span>
+          <span class="text-gray-700 font-medium">Map (GL)</span>
+        </nav>
+        <div class="flex items-center gap-3">
+          <img
+            :src="logoUrl"
+            alt="Logo"
+            class="h-8 w-8 rounded-xl ring-2 ring-[#4FA07F]/40 shadow-sm bg-white object-contain p-1"
+          />
+          <div>
+            <h1 class="text-lg md:text-xl font-extrabold text-slate-900 tracking-tight">
+              Cemetery Map (GL)
+            </h1>
+            <p class="hidden md:block text-[11px] text-slate-600">
+              Visualize plots across all blocks, with live status and design tools.
+            </p>
+          </div>
 
-        <!-- <div class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#6E63A6] text-white font-bold ring-2 ring-[#4FA07F]/40 shadow-sm">MB</div> -->
-        <div>
-          <h1 class="text-xl md:text-2xl font-extrabold text-slate-900 tracking-tight">Cemetery Map (GL)</h1>
-          <p class="hidden md:block text-xs text-slate-600 -mt-0.5">Search, filter, and manage plots by status, section, and location.</p>
+          <!-- Quick stats chips (similar to Plots page) -->
+          <div class="hidden md:flex items-center gap-2 ml-2">
+            <span class="px-2 py-0.5 rounded-full text-[11px] bg-white border border-gray-200">
+              Total: <span class="font-semibold">{{ totals.total }}</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] bg-green-50 text-green-700 border border-green-200">
+              Vacant: <span class="font-semibold">{{ totals.vacant }}</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-50 text-amber-800 border border-amber-200">
+              Reserved: <span class="font-semibold">{{ totals.reserved }}</span>
+            </span>
+            <span class="px-2 py-0.5 rounded-full text-[11px] bg-red-50 text-red-700 border border-red-200">
+              Occupied: <span class="font-semibold">{{ totals.occupied }}</span>
+            </span>
+          </div>
         </div>
       </div>
 
       <!-- Header actions -->
       <div class="ml-auto flex items-center gap-2">
-        <!-- Search -->
-        <div class="relative hidden sm:block">
-          <input
-            v-model="search"
-            @keyup.enter="searchPlot"
-            placeholder="Search lot # or occupant…"
-            class="pl-9 pr-3 py-2 border rounded-lg text-sm w-72 bg-white/90 focus:outline-none focus:ring-2 focus:ring-[#4FA07F] focus:border-[#4FA07F]"
-          />
-          <span class="absolute left-2.5 top-2.5 text-slate-400">🔎</span>
-        </div>
-        <button @click="searchPlot" class="hidden sm:inline-flex btn btn--mint">Search</button>
+        <!-- Top-right navigation burger -->
+        <div class="relative" ref="navRef">
+          <button
+            type="button"
+            @click.stop="toggleNav"
+            class="h-10 w-10 rounded-lg bg-white border border-gray-200 grid place-items-center shadow-sm hover:bg-gray-50"
+            aria-label="Open navigation"
+            :aria-expanded="showNav ? 'true' : 'false'"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-800" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6h18M3 12h18M3 18h18"/>
+            </svg>
+          </button>
 
-        <div class="btn-group hidden md:flex">
-          <button @click="router.visit(route('admin.dashboard'))" class="btn">← Dashboard</button>
-          <button @click="recenter" class="btn">Recenter</button>
-          <button @click="refresh"  class="btn">Refresh</button>
-        </div>
-        <div class="md:hidden flex gap-1">
-          <button @click="recenter" class="btn btn--icon" title="Recenter">⤿</button>
-          <button @click="refresh"  class="btn btn--icon" title="Refresh">⟳</button>
+          <div
+            v-show="showNav"
+            class="absolute right-0 mt-2 w-64 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden z-50"
+            role="menu"
+            @click="closeNav"
+          >
+            <div class="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Navigate</div>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goDashboard">
+              🏠 Dashboard
+            </button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goApplications">
+              📝 Applications
+            </button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goReservations">
+              📌 Reservations
+            </button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goInterments">
+              🕯️ Interments
+            </button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goPlots">
+              📋 Plots
+            </button>
+            <button class="w-full text-left px-3 py-2 hover:bg-gray-50" @click="goAnnouncements">
+              📜 Announcements
+            </button>
+            <div class="h-px bg-gray-200 my-1"></div>
+            <button
+              class="w-full text-left px-3 py-2 hover:bg-red-50 text-red-600"
+              @click.stop="logout"
+            >
+              🚪 Logout
+            </button>
+          </div>
         </div>
       </div>
     </header>
 
-    <!-- BODY: sidebar + content -->
-    <div class="relative h-[calc(100vh-4.5rem)]">
+    <!-- BODY: sidebar + map, fills remaining height -->
+    <div class="flex-1 relative flex min-h-0">
       <!-- SIDEBAR -->
       <aside
-        class="fixed inset-y-16 left-0 z-40 w-[320px] max-w-full bg-white/92 backdrop-blur border-r shadow-sm
-               transition-transform duration-200
-               md:static md:inset-auto md:transform-none md:z-10"
+        class="z-40 w-[320px] max-w-full bg-white/92 backdrop-blur border-r shadow-sm
+               h-full overflow-y-auto
+               fixed top-[4.5rem] bottom-0 left-0
+               md:static md:top-auto md:bottom-auto md:translate-x-0 md:h-full md:overflow-y-auto
+               transition-transform duration-200"
         :class="ui.menuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
       >
-        <div class="h-full overflow-y-auto p-4 space-y-5">
+        <div class="h-full p-4 space-y-5">
           <!-- Filters -->
           <section class="card">
             <div class="card__title">Filters</div>
@@ -930,9 +1020,9 @@ class LogoControl {
           </section>
 
           <button
-            @click="router.visit(route('admin.plots.create'))"
+            @click="goPlots"
             class="w-full btn btn--mint"
-          >+ Add Plot</button>
+          >+ Add / Manage Plots</button>
 
           <!-- Selected Plot Summary -->
           <section v-if="selected" class="card">
@@ -941,17 +1031,28 @@ class LogoControl {
               <div class="flex items-center gap-2">
                 <span class="text-slate-500">Lot:</span>
                 <span class="font-medium">{{ selected.lot_number || '—' }}</span>
-                <span class="px-2 py-0.5 rounded-full text-xs border"
-                      :style="{ borderColor: statusColor(selected.status), background: statusColor(selected.status)+'22' }">
+                <span
+                  class="px-2 py-0.5 rounded-full text-xs border"
+                  :style="{ borderColor: statusColor(selected.status), background: statusColor(selected.status)+'22' }"
+                >
                   {{ selected.status }}
                 </span>
               </div>
-              <div v-if="selected.section"><span class="text-slate-500">Section:</span> <span class="font-medium">{{ selected.section }}</span></div>
-              <div v-if="selected.occupant_name"><span class="text-slate-500">Occupant:</span> <span class="font-medium">{{ selected.occupant_name }}</span></div>
+              <div v-if="selected.section">
+                <span class="text-slate-500">Section:</span>
+                <span class="font-medium">{{ selected.section }}</span>
+              </div>
+              <div v-if="selected.occupant_name">
+                <span class="text-slate-500">Occupant:</span>
+                <span class="font-medium">{{ selected.occupant_name }}</span>
+              </div>
             </div>
 
             <div class="mt-3 flex gap-2">
-              <button class="flex-1 btn" @click="router.visit(route('admin.plots.index', { plot_id: selected.id }))">
+              <button
+                class="flex-1 btn"
+                @click="router.visit(route('admin.plots.index', { plot_id: selected.id }))"
+              >
                 Open Details
               </button>
               <button class="btn btn--danger" @click="handleDelete(selected.id)">
@@ -963,16 +1064,28 @@ class LogoControl {
       </aside>
 
       <!-- MAIN (map) -->
-      <main class="absolute inset-0 md:left-[320px]">
-        <div class="h-full p-4">
-          <div v-if="loading" class="absolute inset-4 z-10 bg-white/70 backdrop-blur-sm flex items-center justify-center rounded-xl border border-emerald-100">
+      <main class="flex-1 h-full md:ml-0 ml-0">
+        <div class="h-full p-4 relative">
+          <div
+            v-if="loading"
+            class="absolute inset-4 z-10 bg-white/70 backdrop-blur-sm flex items-center justify-center
+                   rounded-xl border border-emerald-100"
+          >
             <div class="spinner"></div>
             <span class="ml-3 text-slate-700">Loading plots…</span>
           </div>
-          <div v-if="error" class="absolute top-7 left-7 z-10 bg-red-50 text-red-700 border border-red-200 px-3 py-2 rounded">
+          <div
+            v-if="error"
+            class="absolute top-7 left-7 z-10 bg-red-50 text-red-700 border border-red-200 px-3 py-2 rounded"
+          >
             {{ error }}
           </div>
-          <div id="mapgl" class="h-full rounded-xl border border-emerald-100 shadow-[0_1px_0_0_rgba(79,160,127,.06),0_12px_28px_rgba(2,6,23,.06)] overflow-hidden"></div>
+          <div
+            id="mapgl"
+            class="h-full rounded-xl border border-emerald-100
+                   shadow-[0_1px_0_0_rgba(79,160,127,.06),0_12px_28px_rgba(2,6,23,.06)]
+                   overflow-hidden"
+          ></div>
         </div>
       </main>
     </div>
@@ -981,8 +1094,15 @@ class LogoControl {
 
 <style scoped>
 /* Smooth transitions without overdoing it */
-* { transition: background-color .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+* {
+  transition: background-color .16s ease,
+              color .16s ease,
+              border-color .16s ease,
+              box-shadow .16s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
 
 /* Buttons */
 .btn { @apply px-3 py-2 text-sm rounded-lg border bg-white text-slate-800 hover:bg-[#EFFEFA]; }
@@ -1001,10 +1121,18 @@ class LogoControl {
 
 /* Inputs */
 .input { @apply w-full px-3 py-2 border rounded-lg text-sm bg-white/90; }
-.input:focus { outline: none; box-shadow: 0 0 0 3px rgba(79,160,127,.18); border-color: #4FA07F; }
+.input:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(79,160,127,.18);
+  border-color: #4FA07F;
+}
 
 /* Cards */
-.card { @apply rounded-2xl border border-[rgba(79,160,127,0.20)] bg-white/95 backdrop-blur p-4 shadow-[0_1px_0_0_rgba(79,160,127,.06)]; }
+.card {
+  @apply rounded-2xl border border-[rgba(79,160,127,0.20)]
+         bg-white/95 backdrop-blur p-4
+         shadow-[0_1px_0_0_rgba(79,160,127,.06)];
+}
 .card__title { @apply text-sm font-semibold text-[#4FA07F] mb-2; }
 
 /* Legend squares */
@@ -1040,6 +1168,4 @@ class LogoControl {
 }
 .map-logo-ctrl img { opacity: .95; }
 .map-logo-ctrl:hover img { opacity: 1; }
-
 </style>
- 

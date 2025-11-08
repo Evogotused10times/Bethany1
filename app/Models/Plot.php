@@ -22,40 +22,30 @@ class Plot extends Model
     ];
 
     protected $casts = [
-       
-    'geojson' => 'array',
-    'price'   => 'decimal:2', // optional: ensures precise 2dp serialization
-];
- 
+        'geojson' => 'array',
+        'price'   => 'decimal:2',
+    ];
 
-    /**
-     * Relationship: belongs to a section
-     * Required for the /api/plots endpoint and admin map
-     */
     public function section()
     {
         return $this->belongsTo(Section::class);
     }
 
-    /**
-     * Relationship: has many reservations
-     */
     public function reservations()
     {
         return $this->hasMany(Reservation::class);
     }
 
-    /**
-     * Scope: Only plots that are currently vacant
-     */
+    public function interments()
+    {
+        return $this->hasMany(Interment::class);
+    }
+
     public function scopeAvailable($query)
     {
         return $query->where('status', 'vacant');
     }
 
-    /**
-     * Helper: Mark the plot as reserved (used when creating a reservation)
-     */
     public function markReserved(): void
     {
         if ($this->status !== 'occupied') {
@@ -64,9 +54,6 @@ class Plot extends Model
         }
     }
 
-    /**
-     * Helper: Release the plot if it has no active reservations
-     */
     public function releaseIfNoActiveReservations(): void
     {
         $hasActive = $this->reservations()
@@ -79,7 +66,10 @@ class Plot extends Model
         }
     }
 
-    public function interments() {
-    return $this->hasMany(\App\Models\Interment::class);
-}
+    public function latestApprovedApplication()
+    {
+        return $this->hasOne(Application::class, 'assigned_plot_id')
+            ->where('status', 'approved')
+            ->latestOfMany();
+    }
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import axios from 'axios'
 import { Link } from '@inertiajs/vue3'
 import {
@@ -11,10 +11,36 @@ const props = defineProps({
   stats: { type: Object, default: () => ({ appsThisWeek: 0, reservationsActive: 0 }) }
 })
 
-const stats = ref({ ...props.stats })
-let timer
+/* ---------------- STATS (FIXED) ---------------- */
+const defaultStats = { appsThisWeek: 0, reservationsActive: 0 }
 
-// UI state
+// what the template actually uses
+const metrics = ref({ ...defaultStats, ...props.stats })
+
+// keep in sync if Inertia props change
+watch(
+  () => props.stats,
+  (val) => {
+    metrics.value = { ...defaultStats, ...(val || {}) }
+  },
+  { deep: true, immediate: true }
+)
+
+// safe number cast
+function toNum(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+// show real stats only when both look numeric
+const hasStats = computed(() => {
+  const s = metrics.value
+  return Number.isFinite(toNum(s.appsThisWeek)) && Number.isFinite(toNum(s.reservationsActive))
+})
+
+let timer = null
+
+/* ---------------- UI STATE ---------------- */
 const navOpen = ref(false)
 const toggleNav = () => (navOpen.value = !navOpen.value)
 const closeNav = () => (navOpen.value = false)
@@ -31,8 +57,18 @@ const bgImages = ref([
 const LOGO = '/images/Bethany.png'
 
 onMounted(() => {
-  // stats polling
-  const pull = async () => { try { const { data } = await axios.get('/api/public/stats'); stats.value = data } catch {} }
+  // stats polling – keeps metrics “real-time-ish”
+  const pull = async () => {
+    try {
+      const { data } = await axios.get('/api/public/stats', {
+        headers: { Accept: 'application/json' }
+      })
+      metrics.value = { ...defaultStats, ...(data || {}) }
+    } catch (e) {
+      console.error('Failed to pull public stats', e)
+    }
+  }
+
   pull()
   timer = setInterval(pull, 30_000)
 
@@ -93,7 +129,7 @@ onBeforeUnmount(() => {
           <button
             class="md:hidden inline-flex items-center justify-center rounded-md p-2 hover:bg-[#EFFEFA]
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4FA07F] focus-visible:ring-offset-2"
-            @click="toggleNav" aria-label="Toggle navigation">
+            @click="navOpen = !navOpen" aria-label="Toggle navigation">
             <svg v-if="!navOpen" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
             <svg v-else xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18L18 6M6 6l12 12"/></svg>
           </button>
@@ -113,6 +149,8 @@ onBeforeUnmount(() => {
           <a href="#brochure" class="hover:text-[#4FA07F] focus-visible:ring-2 focus-visible:ring-[#4FA07F] rounded-md px-1">Brochure</a>
           <a href="#how" class="hover:text-[#4FA07F] focus-visible:ring-2 focus-visible:ring-[#4FA07F] rounded-md px-1">How it works</a>
           <a href="#contact" class="hover:text-[#4FA07F] focus-visible:ring-2 focus-visible:ring-[#4FA07F] rounded-md px-1">Contact</a>
+          <a href="/map" class="hover:text-[#4FA07F] focus-visible:ring-2 focus-visible:ring-[#4FA07F] rounded-md px-1">Map</a>
+
         </nav>
 
         <div class="hidden sm:flex items-center gap-2">
@@ -141,6 +179,8 @@ onBeforeUnmount(() => {
               <a href="#brochure" class="py-2 rounded-lg px-2 hover:bg-[#EFFEFA]" @click="closeNav">Brochure</a>
               <a href="#how" class="py-2 rounded-lg px-2 hover:bg-[#EFFEFA]" @click="closeNav">How it works</a>
               <a href="#contact" class="py-2 rounded-lg px-2 hover:bg-[#EFFEFA]" @click="closeNav">Contact</a>
+              <a href="/map" class="hover:text-[#4FA07F] focus-visible:ring-2 focus-visible:ring-[#4FA07F] rounded-md px-1">Map</a>
+
             </div>
             <div class="flex gap-2 pt-3">
               <Link :href="route('login')" class="flex-1 px-3 py-2.5 rounded-lg bg-[#F7FCF9] text-center hover:bg-[#EFFEFA]" @click="closeNav">Admin</Link>
@@ -215,7 +255,7 @@ onBeforeUnmount(() => {
 
         <!-- Visual / Stats -->
         <div class="grid gap-4 sm:grid-cols-2">
-          <div class="rounded-2xl bg-white/92 backdrop-blur shadow-sm border border-[rgba(79,160,127,0.28)] p-5 card-accent mint-soft ring-1 ring-transparent hover:ring-[#4FA07F]/15 transition">
+          <div class="rounded-2xl bg-white/92 backdrop-blur shadow-sm border border-[rgba(79,160,127,0.28)] p-5 card-accent mint-soft ring-1 ring-transparent hover:ring-[#4FA07F]/15 transition hero-glass">
             <div class="flex items-center gap-3">
               <ShieldCheck class="w-6 h-6 text-[#4FA07F]" />
               <h3 class="font-semibold">Secure & Reliable</h3>
@@ -224,7 +264,7 @@ onBeforeUnmount(() => {
               Your information is handled with care. Staff-only admin ensures accuracy and privacy.
             </p>
           </div>
-          <div class="rounded-2xl bg-white/92 backdrop-blur shadow-sm border border-[rgba(79,160,127,0.28)] p-5 card-accent mint-soft ring-1 ring-transparent hover:ring-[#4FA07F]/15 transition">
+          <div class="rounded-2xl bg-white/92 backdrop-blur shadow-sm border border-[rgba(79,160,127,0.28)] p-5 card-accent mint-soft ring-1 ring-transparent hover:ring-[#4FA07F]/15 transition hero-glass">
             <div class="flex items-center gap-3">
               <CalendarCheck class="w-6 h-6 text-[#7A5B43]" />
               <h3 class="font-semibold">Guided Scheduling</h3>
@@ -234,12 +274,16 @@ onBeforeUnmount(() => {
             </p>
           </div>
 
-          <!-- Stats with skeleton -->
+          <!-- Stats with skeleton (FIXED) -->
           <div class="col-span-2 rounded-2xl bg-gradient-to-r from-[#F5D146] via-[#EFFEFA] to-[#6E63A6] text-[#1C1C1C] p-6 card-accent tilt--1">
-            <template v-if="Number.isFinite(stats.appsThisWeek) && Number.isFinite(stats.reservationsActive)">
+            <template v-if="hasStats">
               <p class="text-sm/none opacity-90">This week</p>
-              <p class="mt-1 text-3xl font-extrabold">{{ stats.appsThisWeek.toLocaleString?.() ?? stats.appsThisWeek }} applications</p>
-              <p class="opacity-90">and {{ stats.reservationsActive.toLocaleString?.() ?? stats.reservationsActive }} reservations in progress</p>
+              <p class="mt-1 text-3xl font-extrabold">
+                {{ toNum(metrics.appsThisWeek).toLocaleString() }} applications
+              </p>
+              <p class="opacity-90">
+                and {{ toNum(metrics.reservationsActive).toLocaleString() }} reservations in progress
+              </p>
             </template>
             <template v-else>
               <div class="animate-pulse space-y-2">
@@ -297,7 +341,6 @@ onBeforeUnmount(() => {
             <h3 class="mt-3 font-semibold">Interment Bookings</h3>
             <p class="text-sm text-gray-700 mt-1">Coordinate schedules and rites with our staff.</p>
           </div>
-          <!-- Map feature removed -->
           <div class="p-5 rounded-2xl border border-[rgba(79,160,127,0.28)] bg-white hover:bg-[#EFFEFA] transition shadow-sm hover:shadow-md hover:-translate-y-[1px] will-change-transform">
             <ShieldCheck class="w-6 h-6 text-[#4FA07F]" />
             <h3 class="mt-3 font-semibold">Admin Workflow</h3>
@@ -437,7 +480,6 @@ onBeforeUnmount(() => {
           <ul class="mt-2 space-y-1.5">
             <li><Link :href="route('apply.create')" class="inline-block py-1 hover:underline text-[#4FA07F]">Apply for Services</Link></li>
             <li><a href="/brochure" class="inline-block py-1 hover:underline text-[#4FA07F]">Brochure</a></li>
-            <!-- Park Map link removed -->
           </ul>
         </div>
 
@@ -496,7 +538,6 @@ onBeforeUnmount(() => {
 @media (max-width: 640px)  {
   .bg-item { width:88vw; border-radius:.875rem }
   .bg-row-hero { height:72%; top:6% }
-  /* tighter paddings for small screens */
   section > .max-w-7xl { padding-left:1rem; padding-right:1rem; }
 }
 
@@ -542,4 +583,30 @@ button, a { -webkit-tap-highlight-color: transparent; }
 /* Softer base shadows */
 .shadow-sm { box-shadow: 0 6px 18px rgba(2,6,23,.06); }
 .hover\:shadow-md:hover { box-shadow: 0 10px 28px rgba(2,6,23,.08); }
+
+.hero-glass {
+  background: radial-gradient(circle at top left,
+              rgba(255, 255, 255, 0.85) 0%,
+              rgba(255, 255, 255, 0.68) 40%,
+              rgba(247, 252, 249, 0.52) 70%,
+              rgba(247, 252, 249, 0.30) 100%);
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  border-color: rgba(79, 160, 127, 0.26);
+  box-shadow:
+    0 18px 45px rgba(15, 23, 42, 0.14),
+    0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+}
+
+.hero-glass:hover {
+  background: radial-gradient(circle at top left,
+              rgba(255, 255, 255, 0.9) 0%,
+              rgba(255, 255, 255, 0.75) 40%,
+              rgba(247, 252, 249, 0.6) 70%,
+              rgba(247, 252, 249, 0.38) 100%);
+  box-shadow:
+    0 22px 55px rgba(15, 23, 42, 0.16),
+    0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+}
+
 </style>

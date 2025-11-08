@@ -11,18 +11,25 @@ use Carbon\CarbonImmutable;
 class PublicController extends Controller
 {
     public function Landing()
-    {
-        $start = CarbonImmutable::now()->startOfWeek(); // Mon–Sun; tweak if needed
-        $appsThisWeek = Application::where('created_at', '>=', $start)->count();
-        $reservationsActive = Reservation::whereIn('status', ['pending','approved','scheduled','in_progress'])->count();
+{
+    $start = CarbonImmutable::now('Asia/Manila')->startOfWeek(); // keep consistent with API
 
-        return Inertia::render('Public/Landing', [
-            'stats' => [
-                'appsThisWeek' => $appsThisWeek,
-                'reservationsActive' => $reservationsActive,
-            ],
-        ]);
-    }
+    $appsThisWeek = Application::where('created_at', '>=', $start)->count();
+
+    // Option A: use the scope you defined
+    $reservationsActive = Reservation::active()->count();
+
+    // Option B: explicit list (same as scopeActive)
+    // $reservationsActive = Reservation::whereIn('status', ['reserved', 'confirmed'])->count();
+
+    return Inertia::render('Public/Landing', [
+        'stats' => [
+            'appsThisWeek'       => $appsThisWeek,
+            'reservationsActive' => $reservationsActive,
+        ],
+    ]);
+}
+
 
     // public function stats() // JSON endpoint for polling
     // {

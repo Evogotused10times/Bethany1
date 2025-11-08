@@ -147,7 +147,7 @@ const LOGO_URL = '/images/Bethany.png'
 
           <div class="mt-8 text-center space-y-2">
             <Link href="/" class="inline-flex items-center gap-1 text-[#4FA07F] hover:bg-[#EFFEFA] px-2 py-1 rounded-md text-sm font-medium transition">
-              ← Back to Landing Page
+              ← Back to Home
             </Link>
             <p class="text-xs text-gray-500">© {{ new Date().getFullYear() }} MemoraBeth · All rights reserved</p>
           </div>

@@ -6,19 +6,22 @@ use Illuminate\Support\Facades\Log;
 use App\Models\Plot;
 use App\Models\Section;
 use App\Http\Controllers\PublicStatsController;
+use App\Http\Controllers\PlotController;
 
+// ✅ PUBLIC, read-only plots for the front-facing map
+Route::get('/public/plots', [PlotController::class, 'index']);
 
+// ✅ PUBLIC stats for homepage hero
 Route::get('/public/stats', [PublicStatsController::class, 'index']); // no auth
 
-
 /**
- * Return plots as a GeoJSON FeatureCollection for the map
+ * ADMIN: Return plots as a GeoJSON FeatureCollection for the map (full data)
  */
 Route::get('/plots', function () {
     try {
         $plots = Plot::query()->get(); // no with('section') for now
 
-        $features = $plots->map(function ($plot) {
+        $features = $plots->map(function (Plot $plot) {
             // Accept either geojson (TEXT/JSON) or geometry (JSON)
             $raw = $plot->geojson ?? $plot->geometry ?? null;
 
@@ -28,26 +31,33 @@ Route::get('/plots', function () {
                 $raw = trim($raw);
                 if ($raw !== '') {
                     $tmp = json_decode($raw, true);
-                    if (json_last_error() === JSON_ERROR_NONE) $geom = $tmp;
+                    if (json_last_error() === JSON_ERROR_NONE) {
+                        $geom = $tmp;
+                    }
                 }
             } elseif (is_array($raw)) {
                 $geom = $raw;
             }
 
             // Skip invalid shapes
-            if (!is_array($geom) || !isset($geom['type'])) return null;
+            if (!is_array($geom) || !isset($geom['type'])) {
+                return null;
+            }
 
             return [
                 'type' => 'Feature',
+                // IMPORTANT: top-level id so MapLibre's promoteId: 'id' works
+                'id'   => $plot->id,
                 'geometry' => $geom,
                 'properties' => [
-                    'id'            => $plot->id,
-                    'lot_number'    => $plot->lot_number,
-                    'status'        => $plot->status,
-                    // Use section_code only; no relation use here
-                    'section'       => $plot->section_code ?? null,
-                    'occupant_name' => $plot->occupant_name,
-                    'price'         => $plot->price,
+                    'id'              => $plot->id,
+                    'lot_number'      => $plot->lot_number,
+                    'status'          => $plot->status,
+                    // Use section_code only; no relation used here
+                    'section'         => $plot->section_code ?? null,
+                    'occupant_name'   => $plot->occupant_name,
+                    'occupant_contact'=> $plot->occupant_contact,
+                    'price'           => $plot->price,
                 ],
             ];
         })->filter()->values();
@@ -57,11 +67,12 @@ Route::get('/plots', function () {
             'features' => $features,
         ]);
     } catch (\Throwable $e) {
-        \Log::error('GET /api/plots failed: '.$e->getMessage(), ['trace' => $e->getTraceAsString()]);
+        Log::error('GET /api/plots failed: '.$e->getMessage(), [
+            'trace' => $e->getTraceAsString(),
+        ]);
         return response()->json(['message' => 'Server error'], 500);
     }
 });
-
 
 /**
  * Create a single plot (from AddPlot form)
@@ -93,7 +104,11 @@ Route::post('/plots', function (Request $request) {
         ?? Section::where('code', $data['section_code'] ?? null)->value('id');
 
     if (!$sectionId) {
-        return response()->json(['errors' => ['section_code' => ['Section code not found.']]], 422);
+        return response()->json([
+            'errors' => [
+                'section_code' => ['Section code not found.'],
+            ],
+        ], 422);
     }
 
     // Normalize geometry to array (or null)
@@ -103,7 +118,11 @@ Route::post('/plots', function (Request $request) {
     if (is_string($geometry) && $geometry !== '') {
         $decoded = json_decode($geometry, true);
         if (json_last_error() !== JSON_ERROR_NONE) {
-            return response()->json(['errors' => ['geometry' => ['Invalid JSON.']]], 422);
+            return response()->json([
+                'errors' => [
+                    'geometry' => ['Invalid JSON.'],
+                ],
+            ], 422);
         }
         $geometry = $decoded;
     }
@@ -117,7 +136,11 @@ Route::post('/plots', function (Request $request) {
     }
 
     if ($geometry !== null && (!is_array($geometry) || !isset($geometry['type'], $geometry['coordinates']))) {
-        return response()->json(['errors' => ['geometry' => ['GeoJSON must contain "type" and "coordinates".']]], 422);
+        return response()->json([
+            'errors' => [
+                'geometry' => ['GeoJSON must contain "type" and "coordinates".'],
+            ],
+        ], 422);
     }
 
     $plot = new Plot([
@@ -129,6 +152,8 @@ Route::post('/plots', function (Request $request) {
         'price'            => $data['price'] ?? null,
         'occupant_name'    => $data['occupant_name'] ?? null,
         'occupant_contact' => $data['occupant_contact'] ?? null,
+        // If you store section_code directly on the plots table:
+        'section_code'     => $data['section_code'] ?? null,
     ]);
 
     // Persist geometry according to Model casts (array for JSON column, string for TEXT)
