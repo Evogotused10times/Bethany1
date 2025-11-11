@@ -6,7 +6,49 @@ import { onMounted, onBeforeUnmount, ref, reactive, computed, watch } from 'vue'
    BRAND + MEDIA
    ========================= */
 const LOGO = '/images/Bethany.png'
-const HERO_IMG = '/images/entrance.JPG'
+const HERO_IMG = '/images/entrance.JPG' // fallback if no slides
+
+/* =========================
+   HERO SLIDESHOW
+   ========================= */
+const slides = [
+  {
+    src: '/images/entrance.JPG',
+    title: 'Main Entrance',
+    desc: 'Morning light at Bethany Memorial Park.',
+  },
+  {
+    src: '/images/chapel.JPG',
+    title: 'Chapel & Rites',
+    desc: 'A calm space for services and gatherings.',
+  },
+  {
+    src: '/images/mound.JPG',
+    title: 'Garden Section',
+    desc: 'Green spaces reserved for garden lots and memorials.',
+  },
+  {
+    src: '/images/tree.JPG',
+    title: 'Shaded Walks',
+    desc: 'Tree-lined paths for visiting loved ones.',
+  },
+]
+
+const activeSlide = ref(0)
+let slideTimer = null
+
+function nextSlide() {
+  if (!slides.length) return
+  activeSlide.value = (activeSlide.value + 1) % slides.length
+}
+function prevSlide() {
+  if (!slides.length) return
+  activeSlide.value = (activeSlide.value - 1 + slides.length) % slides.length
+}
+function goSlide(i) {
+  if (!slides.length) return
+  activeSlide.value = i
+}
 
 /* =========================
    THEME TOKENS
@@ -85,8 +127,6 @@ function logout()    { closeNav(); router.post('/logout', {}, { onSuccess: () =>
 function onDocClick(e) {
   if (navRef.value && !navRef.value.contains(e.target)) closeNav()
 }
-onMounted(() => document.addEventListener('click', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 /* =========================
    HELPERS
@@ -232,26 +272,46 @@ watch(() => getFlash().error, (msg) => {
   Object.assign(toast, { show:true, text: msg, kind:'error' })
   setTimeout(() => (toast.show = false), 3000)
 },{ immediate:true })
+
+/* =========================
+   LIFECYCLE HOOKS
+   ========================= */
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  // autoplay hero slideshow
+  if (slides.length) {
+    slideTimer = setInterval(nextSlide, 7000)
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  if (slideTimer) clearInterval(slideTimer)
+})
 </script>
 
 <template>
   <div class="min-h-screen text-[color:var(--ink)] bg-gradient-to-b from-white via-[#F8FAF9] to-white" style="--ink:#1C1C1C">
     <!-- =========================
-         HERO / TOP BAR
+         HERO / TOP BAR (with slideshow)
          ========================= -->
     <div
       class="relative w-full bg-center bg-cover h-[320px] md:h-[360px] lg:h-[420px] rounded-b-[2rem] shadow-[0_10px_40px_rgba(79,160,127,.18)]"
       :style="{
-        backgroundImage: `linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.18)), url('${HERO_IMG}')`,
+        backgroundImage: slides.length
+          ? `linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.18)), url('${slides[activeSlide].src}')`
+          : `linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.18)), url('${HERO_IMG}')`,
         backgroundPosition: 'center 75%'
       }"
-      role="img" aria-label="Administrative area background"
+      role="img"
+      :aria-label="slides.length ? slides[activeSlide].title : 'Administrative area background'"
     >
       <!-- soft brand glaze -->
       <div class="absolute inset-0 pointer-events-none mix-blend-soft-light"
            :style="{ background: `linear-gradient(90deg, ${C.green}66, ${C.yellow}55)` }"></div>
 
-      <div class="max-w-7xl mx-auto h-full flex flex-col">
+      <!-- Hero content -->
+      <div class="max-w-7xl mx-auto h-full flex flex-col relative z-10">
         <!-- Top bar -->
         <div class="flex items-center justify-between gap-3 px-6 pt-4">
           <div class="flex items-center gap-2">
@@ -323,11 +383,46 @@ watch(() => getFlash().error, (msg) => {
           </div>
         </div>
 
-        <!-- Hero Title -->
+        <!-- Hero Title + slide caption -->
         <div class="flex-1 flex items-end px-6 pb-9">
-          <div class="text-white drop-shadow">
+          <div class="text-white drop-shadow max-w-xl">
             <div class="text-3xl md:text-5xl font-extrabold tracking-tight">Admin Dashboard</div>
-            <div class="mt-2 text-sm md:text-base opacity-90">Quick navigation, live counters, and recent activity.</div>
+            <div class="mt-2 text-sm md:text-base opacity-90">
+              Quick navigation, live counters, and recent activity.
+            </div>
+            <div v-if="slides.length" class="mt-3 text-xs md:text-sm text-white/80">
+              <span class="font-semibold">{{ slides[activeSlide].title }} · </span>
+              <span>{{ slides[activeSlide].desc }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hero slideshow controls (bottom-right) -->
+        <div
+          v-if="slides.length"
+          class="absolute bottom-4 right-4 flex items-center gap-3 text-xs text-white/80 z-20"
+        >
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="px-2 py-1 rounded-full border border-white/50 bg-black/30 hover:bg-black/45"
+              @click.stop="prevSlide"
+            >◀</button>
+            <button
+              type="button"
+              class="px-2 py-1 rounded-full border border-white/50 bg-black/30 hover:bg-black/45"
+              @click.stop="nextSlide"
+            >▶</button>
+          </div>
+          <div class="flex items-center gap-1">
+            <button
+              v-for="(s, i) in slides"
+              :key="i"
+              type="button"
+              class="w-2 h-2 rounded-full"
+              :class="i === activeSlide ? 'bg-[#F5D146]' : 'bg-white/60'"
+              @click.stop="goSlide(i)"
+            />
           </div>
         </div>
       </div>
@@ -433,13 +528,6 @@ watch(() => getFlash().error, (msg) => {
         <div class="rounded-2xl border border-[rgba(17,24,39,0.08)] bg-white/80 backdrop-blur-sm shadow-sm p-5">
           <div class="flex items-center justify-between mb-3">
             <h3 class="font-semibold text-[#6E63A6]">Quick Actions</h3>
-            <!-- <button
-              type="button"
-              class="hidden sm:inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full bg-[#4FA07F]/10 text-[#4FA07F] hover:bg-[#4FA07F]/20"
-              @click="openAnnModal"
-            >
-              ✏️ New Announcement
-            </button> -->
           </div>
           <div class="grid gap-2">
             <Link :href="r('admin.announcements.index')" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-50 text-left">
@@ -667,7 +755,11 @@ watch(() => getFlash().error, (msg) => {
 </template>
 
 <style scoped>
-* { transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, border-color .18s ease, transform .18s ease; }
+* {
+  transition: background-color .18s ease, color .18s ease,
+              box-shadow .18s ease, border-color .18s ease,
+              transform .18s ease;
+}
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* Hero rounding on small screens */
@@ -680,11 +772,17 @@ watch(() => getFlash().error, (msg) => {
 
 /* Clamp helper for preview text */
 .line-clamp-5 {
-  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* Focus ring for keyboard nav */
-:focus-visible { outline: 2px solid rgba(110, 99, 166, .45); outline-offset: 2px; }
+:focus-visible {
+  outline: 2px solid rgba(110, 99, 166, .45);
+  outline-offset: 2px;
+}
 
 svg { width: auto; height: auto; }
 .cmdk-icon svg { width: 1rem; height: 1rem; }

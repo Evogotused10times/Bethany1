@@ -183,6 +183,7 @@ function submit() {
         form.reset()
       },
       onError: () => {
+        console.log('FORM ERRORS:', JSON.parse(JSON.stringify(form.errors)))
         const first = Object.keys(form.errors)[0]
         if (first) {
           const el =
@@ -449,6 +450,9 @@ function reset() {
                   min="0"
                   max="120"
                 />
+                <p v-if="form.errors.deceased_age" class="err">
+    {{ form.errors.deceased_age }}
+  </p>
               </div>
             </div>
           </section>

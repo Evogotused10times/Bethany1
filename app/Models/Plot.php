@@ -11,6 +11,7 @@ class Plot extends Model
 
     protected $fillable = [
         'section_id',
+        'section_code',
         'lot_number',
         'status',            // 'vacant','reserved','occupied'
         'block_level',
@@ -72,4 +73,11 @@ class Plot extends Model
             ->where('status', 'approved')
             ->latestOfMany();
     }
+
+    public function latestActiveReservation()
+{
+    return $this->hasOne(Reservation::class)
+        ->whereIn('status', ['reserved', 'confirmed'])
+        ->latestOfMany();
+}
 }

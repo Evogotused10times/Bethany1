@@ -38,7 +38,7 @@ function goApplications() { router.visit('/admin/applications') }
 function goReservations() { router.visit('/admin/reservations') }
 function goInterments()   { router.visit('/admin/interments') }
 function goPlots()        { router.visit('/admin/plots') }
-function goAnnouncements()        { router.visit('/admin/announcements') }
+function goAnnouncements(){ router.visit('/admin/announcements') }
 
 /* =========================================================================
    Brand (gradient + palette)
@@ -100,7 +100,7 @@ const DRAW_STYLES = [
     paint: { 'line-color': '#111827', 'line-width': 2 } },
 ]
 
-// --- Gap tuning (feel free to tweak) ---
+// --- Gap tuning ---
 const GAP_SCALE       = 1.5
 const EDGE_MARGIN_M   = 0.40
 const AISLE_EVERY_ROWS= 8
@@ -150,7 +150,6 @@ const search = ref('')
 const filterStatus  = ref('')
 const filterSection = ref('')
 const totals = ref({ total: 0, vacant: 0, reserved: 0, occupied: 0 })
-const selected = ref(null)
 
 // Draw mode (blocks)
 const design = ref({ enabled: false, drawnIds: [] })
@@ -163,6 +162,17 @@ const selectedPlotIds = new Set()
 /* =========================================================================
    Utilities
    ========================================================================= */
+
+function getOccupantDisplay(props = {}) {
+  return (
+    props.occupant_name ||          // ideal (what map expects)
+    props.deceased_name ||          // maybe from interment/application
+    props.reserved_by_name ||       // maybe from reservation
+    props.applicant_name ||         // fallback from original application
+    ''
+  )
+}
+
 function statusColor(s) {
   if (s === 'vacant')   return '#22c55e'
   if (s === 'reserved') return '#eab308'
@@ -438,7 +448,6 @@ function initMap() {
 async function loadPlots() {
   loading.value = true
   error.value = ''
-  selected.value = null
   try {
     const { data } = await axios.get(`/api/plots?t=${Date.now()}`)
 
@@ -599,18 +608,14 @@ function registerClickHandler() {
     const f = features[0]
     const plotId = f.properties?.id ?? f.id
 
-    selected.value = {
-      ...(f.properties || {}),
-      id: plotId,
-    }
+    const occupant = getOccupantDisplay(f.properties)
+    const s        = f.properties.status
 
+    // Bulk mode: just toggle selection, no popup
     if (bulk.value.enabled && (f.layer?.id === fillLayerId || f.layer?.id === lineLayerId)) {
       if (plotId) togglePlotSelection(plotId)
       return
     }
-
-    const s   = f.properties.status
-    const occ = f.properties.occupant_name
 
     const html = `
       <div style="font-size:12px;min-width:220px">
@@ -631,7 +636,7 @@ function registerClickHandler() {
 
         ${
           (s === 'occupied' || s === 'reserved')
-            ? `<div><strong>${s === 'reserved' ? 'Reserved for' : 'Occupant'}:</strong> ${occ || '(no name set)'}</div>`
+            ? `<div><strong>${s === 'reserved' ? 'Reserved for' : 'Occupant'}:</strong> ${occupant || '(no name set)'}</div>`
             : ''
         }
 
@@ -641,8 +646,13 @@ function registerClickHandler() {
         </div>
       </div>
     `
-    new maplibregl.Popup().setLngLat(e.lngLat).setHTML(html).addTo(map.value)
 
+    new maplibregl.Popup()
+      .setLngLat(e.lngLat)
+      .setHTML(html)
+      .addTo(map.value)
+
+    // Bind popup buttons
     setTimeout(() => {
       const openBtn   = document.getElementById('openPlotBtn')
       const deleteBtn = document.getElementById('deletePlotBtn')
@@ -1016,48 +1026,6 @@ class LogoControl {
                 <div class="kpi__label">Occupied</div>
                 <div class="kpi__value text-red-700">{{ totals.occupied }}</div>
               </div>
-            </div>
-          </section>
-
-          <button
-            @click="goPlots"
-            class="w-full btn btn--mint"
-          >+ Add / Manage Plots</button>
-
-          <!-- Selected Plot Summary -->
-          <section v-if="selected" class="card">
-            <div class="card__title">Selected Plot</div>
-            <div class="text-sm text-slate-700 space-y-1">
-              <div class="flex items-center gap-2">
-                <span class="text-slate-500">Lot:</span>
-                <span class="font-medium">{{ selected.lot_number || '—' }}</span>
-                <span
-                  class="px-2 py-0.5 rounded-full text-xs border"
-                  :style="{ borderColor: statusColor(selected.status), background: statusColor(selected.status)+'22' }"
-                >
-                  {{ selected.status }}
-                </span>
-              </div>
-              <div v-if="selected.section">
-                <span class="text-slate-500">Section:</span>
-                <span class="font-medium">{{ selected.section }}</span>
-              </div>
-              <div v-if="selected.occupant_name">
-                <span class="text-slate-500">Occupant:</span>
-                <span class="font-medium">{{ selected.occupant_name }}</span>
-              </div>
-            </div>
-
-            <div class="mt-3 flex gap-2">
-              <button
-                class="flex-1 btn"
-                @click="router.visit(route('admin.plots.index', { plot_id: selected.id }))"
-              >
-                Open Details
-              </button>
-              <button class="btn btn--danger" @click="handleDelete(selected.id)">
-                Delete
-              </button>
             </div>
           </section>
         </div>

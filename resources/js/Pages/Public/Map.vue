@@ -57,7 +57,7 @@ const error        = ref('')
 const search       = ref('')
 const filterStatus = ref('')
 const filterBlock  = ref('')
-const selectedLot = ref(null)
+const selectedLot  = ref(null)
 
 const totals = ref({
   total: 0,
@@ -75,6 +75,17 @@ function statusColor (s) {
   if (s === 'reserved') return '#eab308'
   if (s === 'occupied') return '#ef4444'
   return '#9ca3af'
+}
+
+// 🔹 SAME HELPER AS ADMIN MAP – picks the best available name
+function getOccupantDisplay (props = {}) {
+  return (
+    props.occupant_name ||      // ideal (public plot property)
+    props.deceased_name ||      // if exposed from interment/application
+    props.reserved_by_name ||   // if exposed from reservation
+    props.applicant_name ||     // fallback from original application
+    ''
+  )
 }
 
 function colorExpression () {
@@ -213,23 +224,6 @@ async function loadPlots () {
         },
       })
 
-            map.value.addLayer({
-        id: labelLayerId,
-        type: 'symbol',
-        source: plotsSourceId,
-        layout: {
-          'text-field': ['coalesce', ['get', 'lot_number'], ''],
-          'text-size': 11,
-          'text-offset': [0, 0.2],
-          'text-optional': true,
-        },
-        paint: {
-          'text-color': '#ffffff',
-          'text-halo-width': 0.9,
-          'text-halo-color': '#0b1220',
-        },
-      })
-
       // Highlight outline for searched lot
       if (!map.value.getLayer(highlightLayerId)) {
         map.value.addLayer({
@@ -290,8 +284,9 @@ function searchPlot () {
 
   const match = data.features.find(f => {
     const p = f.properties || {}
-    return (p.lot_number && p.lot_number.toLowerCase().includes(q)) ||
-           (p.occupant_name && p.occupant_name.toLowerCase().includes(q))
+    const lot = p.lot_number ? p.lot_number.toLowerCase() : ''
+    const name = getOccupantDisplay(p).toLowerCase()
+    return (lot && lot.includes(q)) || (name && name.includes(q))
   })
 
   if (!match) {
@@ -365,6 +360,8 @@ function registerClickHandler () {
     const p = f.properties || {}
     const s = p.status
 
+    const occupant = getOccupantDisplay(p)
+
     const html = `
       <div style="font-size:12px;min-width:220px">
         <div style="margin-bottom:4px;">
@@ -384,7 +381,7 @@ function registerClickHandler () {
 
         ${
           (s === 'occupied' || s === 'reserved')
-            ? `<div><strong>${s === 'reserved' ? 'Reserved for' : 'Occupant'}:</strong> ${p.occupant_name || '(no name set)'}</div>`
+            ? `<div><strong>${s === 'reserved' ? 'Reserved for' : 'Occupant'}:</strong> ${occupant || '(no name set)'}</div>`
             : ''
         }
       </div>
@@ -396,6 +393,7 @@ function registerClickHandler () {
       .addTo(map.value)
   })
 }
+
 
 /* ------------------------------------------------------------------ */
 /* Simple logo control (public: go home)                              */

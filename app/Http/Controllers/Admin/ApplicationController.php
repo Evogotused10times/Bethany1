@@ -33,7 +33,7 @@ class ApplicationController extends Controller
 
             'deceased_name'        => 'required|string|max:255',
             'deceased_dod'         => 'nullable|date',
-            'deceased_age'         => 'nullable|string',
+            'deceased_age' => 'nullable|integer|min:0|max:120',
 
             'service_type'         => 'required|in:Lawn Lot,Garden Lot,Mausoleum,Community Vaults',
             'preferred_plots'      => 'nullable|array',

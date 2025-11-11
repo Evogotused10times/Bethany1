@@ -348,7 +348,7 @@ const pageTotals = computed(() => {
           </select>
 
           <input v-model="filters.from" type="date" class="px-3 py-2 border rounded-lg text-sm bg-white" />
-          <input v-model="filters.to"   type="date" class="px-3 py-2 border rounded-lg text-sm bg-white" />
+          <!-- <input v-model="filters.to"   type="date" class="px-3 py-2 border rounded-lg text-sm bg-white" /> -->
 
           <div class="relative">
             <input

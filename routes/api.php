@@ -19,13 +19,17 @@ Route::get('/public/stats', [PublicStatsController::class, 'index']); // no auth
  */
 Route::get('/plots', function () {
     try {
-        $plots = Plot::query()->get(); // no with('section') for now
+        // Eager load related data we can mine for a name
+        $plots = Plot::with([
+            'interments.application',
+            'reservations',
+            'latestApprovedApplication',
+        ])->get();
 
         $features = $plots->map(function (Plot $plot) {
-            // Accept either geojson (TEXT/JSON) or geometry (JSON)
+            // --- GEOMETRY NORMALIZATION (unchanged) ---
             $raw = $plot->geojson ?? $plot->geometry ?? null;
 
-            // Normalize to array safely
             $geom = null;
             if (is_string($raw)) {
                 $raw = trim($raw);
@@ -39,25 +43,42 @@ Route::get('/plots', function () {
                 $geom = $raw;
             }
 
-            // Skip invalid shapes
             if (!is_array($geom) || !isset($geom['type'])) {
-                return null;
+                return null; // skip invalid shapes
             }
 
+            // --- RESOLVE OCCUPANT / RESERVED NAME ---
+            // latest interment (by start_at)
+            $latestInterment = $plot->interments
+                ->sortByDesc('start_at')
+                ->first();
+
+            $applicationFromInterment = $latestInterment?->application;
+
+            // latest active reservation (reserved/confirmed)
+            $latestReservation = $plot->reservations
+                ->whereIn('status', ['reserved', 'confirmed'])
+                ->sortByDesc('created_at')
+                ->first();
+
+            // Try to find a human name in a sensible order
+            $resolvedOccupant = $plot->occupant_name // manual override on plot
+                ?? $applicationFromInterment?->deceased_name
+                ?? $plot->latestApprovedApplication?->deceased_name
+                ?? $latestReservation?->reserved_by_name;
+
             return [
-                'type' => 'Feature',
-                // IMPORTANT: top-level id so MapLibre's promoteId: 'id' works
-                'id'   => $plot->id,
+                'type'     => 'Feature',
+                'id'       => $plot->id, // for promoteId: 'id'
                 'geometry' => $geom,
                 'properties' => [
-                    'id'              => $plot->id,
-                    'lot_number'      => $plot->lot_number,
-                    'status'          => $plot->status,
-                    // Use section_code only; no relation used here
-                    'section'         => $plot->section_code ?? null,
-                    'occupant_name'   => $plot->occupant_name,
-                    'occupant_contact'=> $plot->occupant_contact,
-                    'price'           => $plot->price,
+                    'id'               => $plot->id,
+                    'lot_number'       => $plot->lot_number,
+                    'status'           => $plot->status,
+                    'section'          => $plot->section_code ?? null,
+                    'occupant_name'    => $resolvedOccupant,
+                    'occupant_contact' => $plot->occupant_contact,
+                    'price'            => $plot->price,
                 ],
             ];
         })->filter()->values();

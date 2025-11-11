@@ -349,7 +349,7 @@ onBeforeUnmount(() => {
           <div class="p-5 rounded-2xl border border-[rgba(79,160,127,0.28)] bg-white hover:bg-[#EFFEFA] transition shadow-sm hover:shadow-md hover:-translate-y-[1px] will-change-transform">
             <Flower2 class="w-6 h-6 text-[#4FA07F]" />
             <h3 class="mt-3 font-semibold">Notifications</h3>
-            <p class="text-sm text-gray-700 mt-1">Email/SMS updates for approvals and schedules.</p>
+            <p class="text-sm text-gray-700 mt-1">Email updates for approvals and schedules.</p>
           </div>
         </div>
       </div>
@@ -429,7 +429,7 @@ onBeforeUnmount(() => {
           <li class="p-5 rounded-2xl border border-[rgba(79,160,127,0.24)] bg-white shadow-sm hover:shadow-md transition">
             <span class="text-xs font-semibold text-[#4FA07F]">STEP 3</span>
             <h3 class="mt-1 font-semibold">Approval & updates</h3>
-            <p class="text-sm text-gray-700 mt-1">Receive status updates and confirmations via email/SMS.</p>
+            <p class="text-sm text-gray-700 mt-1">Receive status updates and confirmations via email.</p>
           </li>
         </ol>
       </div>
